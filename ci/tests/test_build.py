@@ -78,7 +78,7 @@ class FixtureDownloadTests(unittest.TestCase):
         fixtures = json.loads((build.ROOT / "ci/compatibility_fixtures.json").read_text())
         for fixture in fixtures:
             expected = f"waze-{fixture['version']}-original-arm64{fixture.get('extension', '.apkm')}"
-            self.assertEqual(fixture["url"], "https://github.com/aaayd/waze-custom-patches/releases/download/"
+            self.assertEqual(fixture["url"], "https://github.com/aaayd/waze-patches/releases/download/"
                              "ci-compatibility-fixtures-v1/" + expected)
             self.assertRegex(fixture["sha256"], r"^[0-9a-f]{64}$")
 

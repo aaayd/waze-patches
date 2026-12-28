@@ -6,8 +6,8 @@ report icons on the car's instrument cluster map. Ten separate patches in one Mo
 
 ## Install with Morphe
 
-1. Install [Morphe](https://morphe.software/) and [add this patch source](https://morphe.software/add-source?github=aaayd/waze-custom-patches&name=Waze%20Custom%20Patches).
-2. Download the **original ARM64 `.apkm`** from the [latest release](https://github.com/aaayd/waze-custom-patches/releases/latest).
+1. Install [Morphe](https://morphe.software/) and [add this patch source](https://morphe.software/add-source?github=aaayd/waze-patches&name=Waze%20Patches).
+2. Download the **original ARM64 `.apkm`** from the [latest release](https://github.com/aaayd/waze-patches/releases/latest).
 3. In Morphe, choose Waze and select that file from Downloads. Select the features you want from the ten independent patches listed below.
 4. Patch and install Waze, then open it and sign in.
 
@@ -20,7 +20,7 @@ installation, update through Morphe using the same key.
 In **Sources > + > Remote**, paste:
 
 ```text
-https://raw.githubusercontent.com/aaayd/waze-custom-patches/refs/heads/main/patches-bundle.json
+https://raw.githubusercontent.com/aaayd/waze-patches/refs/heads/main/patches-bundle.json
 ```
 
 Or download the `.mpp` from the latest release and select it through
