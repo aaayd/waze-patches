@@ -1,6 +1,6 @@
 {
   "version": "1.22.1030763",
-  "created_at": "2026-12-28T06:41:53",
+  "created_at": "2026-12-28T07:47:07",
   "download_url": "https://github.com/aaayd/waze-patches/releases/download/waze-5.30.5.0-1030763-patches-1.22/waze-theme-selector-1.22.1030763.mpp",
   "page_url": "https://github.com/aaayd/waze-patches/releases/tag/waze-5.30.5.0-1030763-patches-1.22",
   "description": "Waze 5.30.5.0 (ARM64). Ten independent options: selectable map themes; selectable report icon packs; detailed report icons at normal sizes; local rank badge selector; unlock driver moods; Android Auto setup; adjustable Android Auto police alert distance; speed camera sound below the speed limit; patched YouTube Music support; report icons on the instrument cluster map. Fix Android Auto setup failing with NoSuchMethodError in current Morphe Manager versions; releases are now also tested with the patchers phones use. Add instrument cluster map icons: the Android Auto cluster map always shows speed cameras, police, road closures and other reports like the main map. It no longer depends on Waze's server-controlled cluster flag or an active route. Both alert options are located by their labels and proven argument order in every pinned version from 5.18.5.0. Support Waze 5.30.5.0, which changed the startup, queue, login, mood, badge, audio partner and native icon code used by the existing patches. Phone and in-car runtime testing is still required."
