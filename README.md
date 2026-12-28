@@ -130,7 +130,7 @@ The current [pinned compatibility matrix](ci/compatibility_fixtures.json) covers
 4.100.1.0 and 5.15.5.0, whose older renderer and cluster map are unsupported.
 
 Every push and pull request tests runtime discovery across these versions,
-including deliberately renamed methods, fields and base classes. Nightly builds
+including deliberately renamed methods, fields and base classes. Weekly builds
 also rebuild the APKs and validate each patch selection. Hooks use signatures,
 call relationships and data flow; uncertain or ambiguous matches stop publication.
 Use the original package provided with the latest release. Phone and Android Auto

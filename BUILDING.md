@@ -1,16 +1,14 @@
 # Build and release notes
 
-> **Automatic builds are switched off.** The nightly workflow was removed on 2026-12-28 and
-> the validation workflow is disabled, so new Waze versions are not built or published by
-> themselves. Build locally with `ci/build.py`. The workflow sections below describe the
-> removed `.github/workflows/nightly.yml`, which can be restored from git history.
+> The workflow file and output folders are still called `nightly`, but it runs **weekly**.
+> The separate validation workflow is disabled on GitHub; the weekly build runs the full suite.
 
-## Nightly releases
+## Weekly releases
 
-GitHub Actions checks APKMirror **every six hours** (00:00, 06:00, 12:00 and 18:00 UTC;
-GitHub often starts scheduled runs late). APKMirror often blocks CI runners, so each
+GitHub Actions checks APKMirror **every Monday** at 04:17 UTC (GitHub often starts
+scheduled runs late). APKMirror often blocks CI runners, so each
 request is retried twice within a few minutes and the run then uses APKPure instead.
-If both are unavailable the run fails and the next scheduled run tries again. Changed
+If both are unavailable the run fails; start it manually or wait for next week. Changed
 APKMirror page content is an error, not a reason to fall back.
 It compares against all published Waze releases, regardless of patch bundle series.
 Only a higher upstream versionCode with no version-number downgrade triggers a
