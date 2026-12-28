@@ -19,6 +19,11 @@ from native_icons import prepare_profile, verify_patched_apk
 
 ROOT = Path(__file__).resolve().parents[1]
 DESKTOP_HASH = "36e20d7a18f655fb5829ae50aadd61217e2208536c0741df5f7799300f758f56"
+# Patchers that phones really run. Their libraries rename functions, so a bundle that works
+# with the build dependency above can still crash in Morphe Manager. 2.6.3 has the same patcher
+# (2.8.2) as Manager 2.10.2; add newer releases here as Manager moves on.
+PHONE_PATCHERS = {"2.6.3": "21f8c7a3f92a809d1d0f1927e6cd132eb3c0b5cc044341f55a3892ae90254628",
+                  "2.9.0": "3da858a137836cf0c98499183320d8689a4df90c7fc62e560156ff6c9d4b54bd"}
 COMPANION_HASH = "e5d442454418efd4ff438b3ed3f6bfa5a3aee78f52616625cb25ce0ec8855b48"
 WAZE_CERT = "03637f6c5d8f604e6fdb79a6ffbfa578de4e318f8da22fc6106665247f8807d7"
 OPTIONS = {"Selectable map themes", "Detailed report icons at normal sizes",
@@ -131,6 +136,29 @@ def inspect_original(source, scratch, aapt, signer, metadata):
     if not native_hash:
         raise ValueError("Original package does not include the ARM64 renderer")
     return native_hash
+
+
+def check_phone_patchers(java, bundle, source, work, validate):
+    """Apply every patch with each pinned newer Morphe and validate the APK it writes."""
+    for version, digest in PHONE_PATCHERS.items():
+        desktop = ROOT / "tools" / f"morphe-desktop-{version}.jar"
+        if not desktop.exists():
+            url = f"https://github.com/MorpheApp/morphe-desktop/releases/download/v{version}/morphe-desktop-{version}-all.jar"
+            with urlopen(url, timeout=120) as response, desktop.open("wb") as target:
+                shutil.copyfileobj(response, target)
+        if sha(desktop) != digest:
+            raise ValueError(f"Unexpected Morphe Desktop {version} dependency")
+        folder = work / f"morphe-{version}"
+        folder.mkdir()
+        output, report = folder / "patched.apk", folder / "patch-report.json"
+        run(java, "-Xmx4g", "-jar", desktop, "patch", "--unsigned", "--striplibs", "arm64-v8a",
+            "-p", bundle, "-o", output, "-r", report, "-t", folder / "tmp", source)
+        result = json.loads(report.read_text())
+        if (not result.get("success") or result.get("failedPatches")
+                or set(result.get("appliedPatches", [])) != OPTIONS):  # plain names since Morphe 2
+            raise ValueError(f"All ten patches must succeed with Morphe Desktop {version}")
+        validate(output)
+        print(f"PASS all ten patches with Morphe Desktop {version}", flush=True)
 
 
 def main():
@@ -282,6 +310,8 @@ def main():
     run(javac, "-cp", desktop, "-d", work, ROOT / "ci/java/ValidatePatchSelection.java")
     validation_cp = os.pathsep.join([str(work), str(desktop)])
     run(java, "-cp", validation_cp, "ValidatePatchSelection", unsigned, "true", "true", "true", "true", "true", "true", "true", metadata["version_code"])
+    check_phone_patchers(java, bundle, source, work, lambda apk: run(
+        java, "-cp", validation_cp, "ValidatePatchSelection", apk, *["true"] * 7, metadata["version_code"]))
     if not args.quick:
         run(os.sys.executable, ROOT / "ci/icon_compatibility_regression.py", "--input", source, "--bundle", bundle,
             "--desktop", desktop, "--java", java, "--work", work / "icon-compatibility")

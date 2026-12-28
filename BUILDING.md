@@ -46,6 +46,13 @@ together. Runs with no new Waze version also check that this source metadata is
 current, without rebuilding the APK or bundle. An interrupted metadata update is
 therefore repaired on the next run.
 
+## Testing with current Morphe versions
+
+The build compiles against Morphe Desktop 1.18.0, but Morphe Manager ships newer patchers
+whose libraries rename functions. Every build, quick ones included, therefore also applies
+all ten patches with each release in `PHONE_PATCHERS` (`ci/build.py`) and validates the APK.
+When Morphe Manager moves to a newer patcher, add a Morphe Desktop release that contains it.
+
 ## Testing patch updates
 
 Pushes and pull requests run the Python regression suite on Linux and Windows
