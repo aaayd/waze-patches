@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.21.1030763](https://github.com/aaayd/waze-custom-patches/releases/tag/waze-5.30.5.0-1030763-patches-1.21) (2026-12-28)
+
+Waze 5.30.5.0 (ARM64). Ten independent options: selectable map themes; selectable report icon packs; detailed report icons at normal sizes; local rank badge selector; unlock driver moods; Android Auto setup; adjustable Android Auto police alert distance; speed camera sound below the speed limit; patched YouTube Music support; report icons on the instrument cluster map. Add instrument cluster map icons: the Android Auto cluster map always shows speed cameras, police, road closures and other reports like the main map. It no longer depends on Waze's server-controlled cluster flag or an active route. Both alert options are located by their labels and proven argument order in every pinned version from 5.18.5.0. Support Waze 5.30.5.0, which changed the startup, queue, login, mood, badge, audio partner and native icon code used by the existing patches. Phone and in-car runtime testing is still required.
+
 ## [1.20.1030758](https://github.com/aaayd/waze-custom-patches/releases/tag/waze-5.29.4.900-1030758-patches-1.20) (2026-12-11)
 
 Waze 5.29.4.900 (ARM64). Nine independent options: selectable map themes; selectable report icon packs; detailed report icons at normal sizes; local rank badge selector; unlock driver moods; Android Auto setup; adjustable Android Auto police alert distance; speed camera sound below the speed limit; patched YouTube Music support. Add patched YouTube Music support: a Morphe or ReVanced YouTube Music can be chosen in Waze's audio player, ported from Pilotkosinus/morphe-waze-patches to both the parallel-array and obfuscated partner-list configurations across every pinned Waze version. The hook is found by its log message and native configuration load, not by names. Phone runtime testing is still required.
