@@ -1,4 +1,4 @@
-# Waze Custom Patches
+# Waze Patches
 
 Google Maps and OLED themes, Google Maps report icons, normal-sized detailed
 report markers, a local badge selector, unlocked driver moods, Android Auto setup and
