@@ -54,13 +54,18 @@ val badgeSelectorPatch = bytecodePatch(
                     (it.opcode.setsRegister() && (it as? OneRegisterInstruction)?.registerA == activityRegister)
             }) throw PatchException("Mood screen Activity is not live after superclass resume")
         // 2 + (-2) == 0 selects the untouched original renderer for Automatic.
+        // Newer renderers take no Context and use the mood manager's own Application.
+        val parameter = badge.parameters("Landroid/content/Context;")
+        val context = if (parameter) "move-object/from16 v1, p1" else
+            "move-object/from16 v1, p0\niget-object v1, v1, ${applicationFields(badge).single()}"
+        val select = if (parameter) "invoke-static/range {p1 .. p1}" else "$context\ninvoke-static {v1}"
         badge.addInstructions(0, """
-            invoke-static/range {p1 .. p1}, $BADGE_EXTENSION->selection(Landroid/content/Context;)I
+            $select, $BADGE_EXTENSION->selection(Landroid/content/Context;)I
             move-result v0
             add-int/lit8 v0, v0, 0x2
             if-eqz v0, :account_badge
             add-int/lit8 v0, v0, -0x2
-            move-object/from16 v1, p1
+            $context
             invoke-static {v1, v0}, $BADGE_EXTENSION->drawable(Landroid/content/Context;I)Landroid/graphics/drawable/Drawable;
             move-result-object v0
             return-object v0

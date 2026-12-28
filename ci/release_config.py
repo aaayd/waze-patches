@@ -1,3 +1,3 @@
 """Bump the series for changed patches; the next newer Waze build publishes them."""
-BUNDLE_SERIES = "1.20"
-RELEASE_NOTES = "Add patched YouTube Music support: a Morphe or ReVanced YouTube Music can be chosen in Waze's audio player, ported from Pilotkosinus/morphe-waze-patches to both the parallel-array and obfuscated partner-list configurations across every pinned Waze version. The hook is found by its log message and native configuration load, not by names. Phone runtime testing is still required."
+BUNDLE_SERIES = "1.21"
+RELEASE_NOTES = "Add instrument cluster map icons: the Android Auto cluster map always shows speed cameras, police, road closures and other reports like the main map. It no longer depends on Waze's server-controlled cluster flag or an active route. Both alert options are located by their labels and proven argument order in every pinned version from 5.18.5.0. Support Waze 5.30.5.0, which changed the startup, queue, login, mood, badge, audio partner and native icon code used by the existing patches. Phone and in-car runtime testing is still required."

@@ -9,9 +9,11 @@ import subprocess
 import zipfile
 from datetime import datetime, timezone
 
+from release_config import BUNDLE_SERIES
+
 OPTIONS = {"Selectable map themes", "Detailed report icons at normal sizes",
            "Rank badge selector", "Unlock driver moods", "Android Auto setup", "Selectable report icon packs", "Android Auto police alert distance", "Speed camera sound below speed limit",
-           "Patched YouTube Music support"}
+           "Patched YouTube Music support", "Instrument cluster map icons"}
 REQUIRED = {"build-info.json", "patch-report.json", "SHA256SUMS.txt"}
 
 
@@ -62,7 +64,7 @@ def make_manifest(release, files):
             or {p["name"] for p in report.get("appliedPatches", [])} != OPTIONS
             or not report.get("patchingSteps")
             or any(not step["success"] for step in report["patchingSteps"])):
-        raise ValueError("Release does not contain all nine successful Waze patches")
+        raise ValueError("Release does not contain all ten successful Waze patches")
     bundle = f"waze-theme-selector-{info['bundle_version']}.mpp"
     required = {bundle, f"waze-{info['version']}-original-arm64{info['extension']}",
                 f"waze-{info['version']}-patched-arm64.apk"}
@@ -83,7 +85,7 @@ def make_manifest(release, files):
         "created_at": created_at,
         "download_url": assets[bundle]["browser_download_url"],
         "page_url": release["html_url"],
-        "description": (f"Waze {info['version']} (ARM64). Nine independent options: selectable map themes; selectable report icon packs; detailed report icons at normal sizes; local rank badge selector; unlock driver moods; Android Auto setup; adjustable Android Auto police alert distance; speed camera sound below the speed limit; patched YouTube Music support. " + info.get("changes", "")).strip(),
+        "description": (f"Waze {info['version']} (ARM64). Ten independent options: selectable map themes; selectable report icon packs; detailed report icons at normal sizes; local rank badge selector; unlock driver moods; Android Auto setup; adjustable Android Auto police alert distance; speed camera sound below the speed limit; patched YouTube Music support; report icons on the instrument cluster map. " + info.get("changes", "")).strip(),
     }
 
 
@@ -100,6 +102,11 @@ def main():
     tag = os.environ["RELEASE_TAG"]
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository) or not re.fullmatch(r"waze-[0-9.]+-[0-9]+(?:-patches-[0-9]+\.[0-9]+)?", tag):
         raise ValueError("Invalid repository or release tag")
+    # Releases from an older series have fewer patches. Their metadata was published with them.
+    released = re.search(r"-patches-([0-9]+)\.([0-9]+)$", tag)
+    if not released or tuple(map(int, released.groups())) < tuple(map(int, BUNDLE_SERIES.split("."))):
+        print(f"{tag} predates patch series {BUNDLE_SERIES}; keeping its published source metadata")
+        return
     base = f"repos/{repository}"
     release = api(base + "/releases/tags/" + tag)
     bundle_assets = [a for a in release["assets"] if a["name"].endswith(".mpp")]

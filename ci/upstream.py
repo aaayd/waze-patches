@@ -1,4 +1,8 @@
-"""Discover the newest uploaded Waze release and its ARM64 original package."""
+"""Discover the newest uploaded Waze release and its ARM64 original package.
+
+APKMirror is preferred. It blocks GitHub's runner addresses for weeks at a time, so an
+HTTP or transport failure there falls back to APKPure. Unexpected page content does not.
+"""
 import argparse
 import json
 import os
@@ -11,14 +15,16 @@ from urllib.request import Request, urlopen
 
 from bs4 import BeautifulSoup
 from curl_cffi import requests
+import apkpure
+from github_assets import asset_request
 from release_config import BUNDLE_SERIES
 
 BASE = "https://www.apkmirror.com"
 LISTING = BASE + "/apk/waze/waze-gps-maps-traffic-alerts-live-navigation/"
 # APKMirror rate-limits CI runners; back off and retry these responses.
 TRANSIENT_STATUSES = {403, 429, 500, 502, 503, 504}
-RETRY_DELAYS = (30, 90, 240, 480)
-MAX_RETRY_AFTER = 600
+RETRY_DELAYS = (15, 45)
+MAX_RETRY_AFTER = 120
 
 
 def fixture_plan(version, force=False):
@@ -30,7 +36,7 @@ def fixture_plan(version, force=False):
     if fixture is None:
         raise ValueError("Unknown pinned fixture version")
     if fixture.get("unsupported_patches"):
-        raise ValueError("The primary test fixture must support all eight patches; older versions remain in the compatibility matrix")
+        raise ValueError("The primary test fixture must support every patch; older versions remain in the compatibility matrix")
     return {"version": version, "version_code": fixture["version_code"],
             "extension": fixture.get("extension", ".apkm"),
             "tag": f"waze-{version}-{fixture['version_code']}-patches-{BUNDLE_SERIES}",
@@ -92,7 +98,7 @@ def download_original(metadata, destination):
         raise ValueError("Stored originals are only used for quick builds")
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_suffix(".partial")
-    with urlopen(url, timeout=300) as response, temporary.open("wb") as output:
+    with urlopen(asset_request(url), timeout=300) as response, temporary.open("wb") as output:
         shutil.copyfileobj(response, output)
     with temporary.open("rb") as source:
         magic = source.read(4)
@@ -155,6 +161,22 @@ def discover(session):
             "tag": f"waze-{version}-{code[1]}-patches-{BUNDLE_SERIES}", "release_url": release_url,
             "variant_url": urljoin(BASE, variant["href"]),
             "extension": ".apkm" if "BUNDLE" in text else ".apk"}
+
+
+def discover_apkpure(session):
+    latest = apkpure.newest(session)
+    return {"version": latest["version"], "version_code": latest["version_code"],
+            "tag": f"waze-{latest['version']}-{latest['version_code']}-patches-{BUNDLE_SERIES}",
+            "release_url": apkpure.PAGE, "variant_url": apkpure.PAGE, "extension": ".apkm", "provider": "apkpure"}
+
+
+def discover_latest(session):
+    """An older fallback listing is harmless: release_plan only accepts a higher versionCode."""
+    try:
+        return discover(session)
+    except requests.exceptions.RequestException as error:
+        print(f"APKMirror is unavailable ({error}); checking APKPure", flush=True)
+        return discover_apkpure(session)
 
 
 def published_waze_releases(repository):
@@ -231,6 +253,20 @@ def download(session, metadata, destination):
     temporary.replace(destination)
 
 
+def download_latest(session, metadata, destination):
+    """Fetch the checked version, returning its path. Never substitutes another version."""
+    if metadata.get("provider") != "apkpure":
+        try:
+            download(session, metadata, destination)
+            return destination
+        except requests.exceptions.RequestException as error:
+            print(f"APKMirror download failed ({error}); requesting the same version from APKPure", flush=True)
+            metadata.update(provider="apkpure", variant_url=apkpure.PAGE, extension=".apkm")
+            destination = destination.with_suffix(".apkm")
+    apkpure.download(session, metadata["version"], metadata["version_code"], destination)
+    return destination
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=["check", "download"])
@@ -256,7 +292,7 @@ def main():
             if args.publish_bundle:
                 metadata.update(bundle_update_plan(metadata, releases))
         else:
-            metadata = discover(session)
+            metadata = discover_latest(session)
             repository = os.environ["GITHUB_REPOSITORY"]
             metadata.update(release_plan(metadata, published_waze_releases(repository), args.force))
         metadata_path.parent.mkdir(parents=True, exist_ok=True)
@@ -275,7 +311,7 @@ def main():
         elif metadata.get("quick"):
             download_original(metadata, path)
         else:
-            download(session, metadata, path)
+            path = download_latest(session, metadata, path)
         metadata["input"] = str(path)
         metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
         print(f"Downloaded {path} ({path.stat().st_size:,} bytes)")

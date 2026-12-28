@@ -30,18 +30,20 @@ def main():
     for name in required:
         if not (root / name).is_file():
             raise ValueError(f"Missing release asset: {name}")
+    package = ("Google Play splits, unmodified, repackaged from APKPure as" if info.get("provider") == "apkpure"
+               else "untouched original")
     notes = Path("build/release-notes.md")
     notes.write_text(f"""Waze {info['version']} ({info['version_code']}), ARM64.
 
-Assets: untouched original {info['extension']} package, signed pre-patched APK,
-and Morphe bundle {info['bundle_version']} with nine independent options:
+Assets: {package} {info['extension']} package, signed pre-patched APK,
+and Morphe bundle {info['bundle_version']} with ten independent options:
 selectable themes, selectable report icon packs, detailed report icon sizing,
 local rank badge selector, driver moods, Android Auto setup, adjustable police alert distance,
-speed camera sound below the speed limit, and patched YouTube Music support.
+speed camera sound below the speed limit, patched YouTube Music support, and report icons on the instrument cluster map.
 
 {info.get('changes', '')}
 
-All nine patches applied; bundle structure, signing, version metadata and
+All ten patches applied; bundle structure, signing, version metadata and
 16 KiB ZIP alignment were checked. Automated builds are not device-runtime tested.
 Inspect build-info.json, patch-report.json and SHA256SUMS.txt for the exact inputs.
 

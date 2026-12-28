@@ -41,6 +41,7 @@ tasks.jar {
     exclude("local/wazemaps/PoliceAlertDistancePatchKt*.class")
     exclude("local/wazemaps/CameraSoundPatchKt*.class")
     exclude("local/wazemaps/YouTubeMusicPatchKt*.class")
+    exclude("local/wazemaps/ClusterAlert*.class")
     exclude("local/wazemaps/AndroidAutoResources*.class")
     exclude("local/wazemaps/IconPackPatchKt*.class")
     exclude("local/wazemaps/IconPackResources*.class")
@@ -66,7 +67,7 @@ tasks.jar {
 tasks.register<Jar>("themesJar") {
     from(sourceSets.main.get().output)
     include("local/wazemaps/BuildTargetKt*.class")
-    include("local/wazemaps/WazeBindingsKt*.class")
+    include("local/wazemaps/WazeBindings*.class")
     include("local/wazemaps/ReportIconAssets*.class")
     include("local/wazemaps/ReportIconSizingPatchKt*.class")
     include("local/wazemaps/ReportIconSizingResources*.class")
@@ -78,6 +79,7 @@ tasks.register<Jar>("themesJar") {
     include("local/wazemaps/PoliceAlertDistancePatchKt*.class")
     include("local/wazemaps/CameraSoundPatchKt*.class")
     include("local/wazemaps/YouTubeMusicPatchKt*.class")
+    include("local/wazemaps/ClusterAlert*.class")
     include("local/wazemaps/AndroidAutoResources*.class")
     include("local/wazemaps/IconPackPatchKt*.class")
     include("local/wazemaps/IconPackResources*.class")
@@ -90,14 +92,14 @@ tasks.register<Jar>("themesJar") {
     archiveBaseName.set("waze-theme-selector")
     archiveVersion.set(bundleVersion)
     manifest.attributes("Name" to "Waze Theme Selector", "Version" to bundleVersion.get(),
-        "Description" to "Independent themes, icons, sizing, badges, moods, Android Auto setup, alert distance, camera sound and patched YouTube Music",
+        "Description" to "Independent themes, icons, sizing, badges, moods, Android Auto setup, alert distance, camera sound, patched YouTube Music and cluster map icons",
         "Author" to "Local custom patches", "License" to "GPL-3.0", "Patcher-Version" to "1.15.0")
 }
 
 tasks.register<Jar>("badgesJar") {
     from(sourceSets.main.get().output)
     include("local/wazemaps/BuildTargetKt*.class")
-    include("local/wazemaps/WazeBindingsKt*.class")
+    include("local/wazemaps/WazeBindings*.class")
     include("local/wazemaps/ManifestResourcesKt*.class")
     include("local/wazemaps/ThemeColoursKt*.class")
     include("local/wazemaps/BadgeSelectorPatchKt*.class")
@@ -121,7 +123,7 @@ tasks.register<Jar>("vehiclesJar") {
 tasks.register<Jar>("iconsJar") {
     from(sourceSets.main.get().output)
     include("local/wazemaps/BuildTargetKt*.class")
-    include("local/wazemaps/WazeBindingsKt*.class")
+    include("local/wazemaps/WazeBindings*.class")
     include("local/wazemaps/ManifestResourcesKt*.class")
     include("local/wazemaps/ThemeColoursKt*.class")
     include("local/wazemaps/DriverIconsPatchKt*.class")

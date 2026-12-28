@@ -66,6 +66,12 @@ private fun validCatalogueBridge(bridge: Method, native: Method): Boolean {
         bridge.implementation!!.tryBlocks.isEmpty()
 }
 
+private const val MOOD_LIST = "Lcom/waze/jni/protos/MoodListProto;"
+
+/** Waze 5.30.5.0 moved each native call into its own wrapper taking only that call's flags. */
+private fun isSplitLoader(method: Method) = method.returnType == MOOD_LIST && method.parameterTypes.isNotEmpty() &&
+    method.parameterTypes.all { it.toString() == "Z" }
+
 internal fun moodCatalogueCalls(manager: ClassDef, loader: Method): List<Pair<Int, Method>> {
     val code = loader.code()
     val calls = code.mapIndexedNotNull { index, instruction ->
@@ -95,6 +101,11 @@ internal fun moodCatalogueCalls(manager: ClassDef, loader: Method): List<Pair<In
         } else if (ref != native) invalid()
         index to native
     }
+    if (isSplitLoader(loader)) {
+        if (calls.size != 1 || !calls.single().second.name.contains("Protos"))
+            throw PatchException("Expected one mood catalogue filter in $loader")
+        return calls
+    }
     if (calls.size != 2 || calls.map { it.second.name }.toSet() !in setOf(
             setOf("getDefaultMoodListNTV", "getCustomMoodListNTV"),
             setOf("getDefaultMoodListProtosNTV", "getCustomMoodListProtosNTV")) ||
@@ -103,8 +114,9 @@ internal fun moodCatalogueCalls(manager: ClassDef, loader: Method): List<Pair<In
     return calls
 }
 
-/** The protobuf loader lives in a superclass; never search unrelated classes. */
-internal fun moodCatalogueLoader(manager: ClassDef, classes: Iterable<ClassDef>): Method {
+/** The protobuf loader lives in a superclass; never search unrelated classes. Returns the
+ * refresh method calling both native filters, or the pair of wrappers with one filter each. */
+internal fun moodCatalogueLoaders(manager: ClassDef, classes: Iterable<ClassDef>): List<Method> {
     val types = classes.associateBy { it.type }
     val hierarchy = mutableListOf<ClassDef>()
     var current: ClassDef? = manager
@@ -113,12 +125,17 @@ internal fun moodCatalogueLoader(manager: ClassDef, classes: Iterable<ClassDef>)
         hierarchy.add(current)
         current = types[current.superclass]
     }
-    val loader = hierarchy.flatMap { it.methods.toList() }.filter { method ->
-        method.parameters() && method.returnType == "V" && !AccessFlags.STATIC.isSet(method.accessFlags) &&
-            method.calls().any { catalogueName(it) in catalogueNames }
-    }.singleOrNull() ?: throw PatchException("Expected Waze mood catalogue loader")
-    moodCatalogueCalls(manager, loader)
-    return loader
+    val candidates = hierarchy.flatMap { it.methods.toList() }.filter { method ->
+        !AccessFlags.STATIC.isSet(method.accessFlags) && method.calls().any { catalogueName(it) in catalogueNames }
+    }
+    val split = candidates.filter(::isSplitLoader)
+    val loaders = split.ifEmpty { candidates.filter { it.parameters() && it.returnType == "V" } }
+    if (split.isEmpty() && loaders.size != 1) throw PatchException("Expected Waze mood catalogue loader")
+    val names = loaders.flatMap { loader -> moodCatalogueCalls(manager, loader).map { it.second.name } }
+    if (split.isNotEmpty() && (split.size != 2 || candidates.size != 2 ||
+            names.toSet() != setOf("getDefaultMoodListProtosNTV", "getCustomMoodListProtosNTV")))
+        throw PatchException("Expected one wrapper for each mood catalogue filter")
+    return loaders
 }
 
 internal fun patchMoodCatalogue(manager: MutableClass, refresh: MutableMethod) {
@@ -158,34 +175,45 @@ internal fun babyMoodGate(eligibility: Method, methods: Iterable<Method>): Metho
     val code = if (hasMoodReturn(original, 1)) original.drop(2) else original
     fun invalid(): Nothing = throw PatchException("Expected verified inlined baby-mood eligibility gate")
     if (AccessFlags.STATIC.isSet(eligibility.accessFlags) || code.size < 11) invalid()
+    // Waze 5.30.5.0 reads the manager's Application instead of taking a Context parameter.
+    val ownContext = eligibility.parameters("Ljava/lang/String;")
+    val receiver = eligibility.implementation!!.registerCount - if (ownContext) 2 else 3
+    val shift = if (ownContext) 1 else 0
+    if (code.size < 11 + shift) invalid()
     val load = code[0] as? TwoRegisterInstruction ?: invalid()
     val field = (code[0] as? ReferenceInstruction)?.reference as? FieldReference ?: invalid()
     val branch = code[1] as? OffsetInstruction ?: invalid()
     if (code[0].opcode != Opcode.IGET_BOOLEAN || field.type != "Z" || field.definingClass != eligibility.definingClass ||
-        load.registerB != eligibility.implementation!!.registerCount - 3 || code[1].opcode != Opcode.IF_EQZ ||
+        load.registerB != receiver || code[1].opcode != Opcode.IF_EQZ ||
         (code[1] as? OneRegisterInstruction)?.registerA != load.registerA) invalid()
-    val body = code.subList(2, 10)
+    val body = code.subList(2 + shift, 10 + shift)
     if (body.map { it.opcode } != listOf(Opcode.INVOKE_VIRTUAL, Opcode.MOVE_RESULT_OBJECT, Opcode.CONST,
             Opcode.INVOKE_VIRTUAL, Opcode.MOVE_RESULT_OBJECT, Opcode.INVOKE_VIRTUAL, Opcode.MOVE_RESULT, Opcode.GOTO) ||
-        branch.codeOffset != code.subList(1, 10).sumOf { it.codeUnits }) invalid()
+        branch.codeOffset != code.subList(1, 10 + shift).sumOf { it.codeUnits }) invalid()
     val references = body.mapNotNull { (it as? ReferenceInstruction)?.reference as? MethodReference }
     if (references.map { it.toString() } != listOf(
-            "Landroid/content/Context;->getResources()Landroid/content/res/Resources;",
+            (if (ownContext) "Landroid/app/Application;" else "Landroid/content/Context;") + "->getResources()Landroid/content/res/Resources;",
             "Landroid/content/res/Resources;->getString(I)Ljava/lang/String;",
             "Ljava/lang/String;->equals(Ljava/lang/Object;)Z")) invalid()
-    val resources = code[2] as FiveRegisterInstruction
-    val text = code[5] as FiveRegisterInstruction
-    val equals = code[7] as FiveRegisterInstruction
+    val resources = body[0] as FiveRegisterInstruction
+    val text = body[3] as FiveRegisterInstruction
+    val equals = body[5] as FiveRegisterInstruction
     val count = eligibility.implementation!!.registerCount
-    if (resources.registerCount != 1 || resources.registerC != count - 2 ||
-        text.registerCount != 2 || text.registerC != (code[3] as OneRegisterInstruction).registerA ||
-        text.registerD != (code[4] as OneRegisterInstruction).registerA || equals.registerCount != 2 ||
-        equals.registerC != count - 1 || equals.registerD != (code[6] as OneRegisterInstruction).registerA) invalid()
-    val returnOffset = code.take(9).sumOf { it.codeUnits } + (code[9] as OffsetInstruction).codeOffset
+    val contextRegister = if (!ownContext) count - 2 else {
+        val application = code[2] as? TwoRegisterInstruction
+        if (code[2].opcode != Opcode.IGET_OBJECT || application?.registerB != receiver ||
+            (code[2] as ReferenceInstruction).reference != applicationFields(eligibility).singleOrNull()) invalid()
+        application.registerA
+    }
+    if (resources.registerCount != 1 || resources.registerC != contextRegister ||
+        text.registerCount != 2 || text.registerC != (body[1] as OneRegisterInstruction).registerA ||
+        text.registerD != (body[2] as OneRegisterInstruction).registerA || equals.registerCount != 2 ||
+        equals.registerC != count - 1 || equals.registerD != (body[4] as OneRegisterInstruction).registerA) invalid()
+    val returnOffset = code.take(9 + shift).sumOf { it.codeUnits } + (body[7] as OffsetInstruction).codeOffset
     var offset = 0
     val returned = code.firstOrNull { instruction -> (offset == returnOffset).also { offset += instruction.codeUnits } }
     if (returned?.opcode != Opcode.RETURN || (returned as? OneRegisterInstruction)?.registerA !=
-        (code[8] as OneRegisterInstruction).registerA) invalid()
+        (body[6] as OneRegisterInstruction).registerA) invalid()
     return methods.filter { method ->
         if (method.definingClass != eligibility.definingClass || method.returnType != "Z" ||
             method.parameterTypes.isNotEmpty() || AccessFlags.STATIC.isSet(method.accessFlags)) return@filter false
@@ -212,7 +240,7 @@ val driverIconsPatch = bytecodePatch(
     dependsOn(refreshWazeSkins)
     execute {
         val canSet = findMethod("mood eligibility") {
-            it.returnType == "Z" && it.parameters("Landroid/content/Context;", "Ljava/lang/String;") &&
+            it.returnType == "Z" && (it.parameters("Landroid/content/Context;", "Ljava/lang/String;") || it.parameters("Ljava/lang/String;")) &&
                 it.strings().containsAll(listOf("wazer_dino", "wazer_8bit", "wazer_robot"))
         }
         val manager = mutableClassDefBy(canSet.definingClass)
@@ -221,8 +249,9 @@ val driverIconsPatch = bytecodePatch(
             ?: throw PatchException("Expected Waze baby-mood gate")
         val classes = mutableListOf<ClassDef>()
         classDefForEach { classes.add(it) }
-        val loader = moodCatalogueLoader(manager, classes)
-        val refresh = mutableClassDefBy(loader.definingClass).methods.single { it == loader }
+        val loaders = moodCatalogueLoaders(manager, classes).map { loader ->
+            mutableClassDefBy(loader.definingClass).methods.single { it == loader }
+        }
 
         moodScreen()
         val create = moodGate()
@@ -235,6 +264,6 @@ val driverIconsPatch = bytecodePatch(
             baby.addInstructions(0, "const/4 v0, 0x0\nreturn v0")
         create.replaceInstruction(betaResult, "const/16 v$betaRegister, 0x1")
         // Native first parameter includes special/hidden entries; preserve the sorting parameter.
-        patchMoodCatalogue(manager, refresh)
+        loaders.forEach { patchMoodCatalogue(manager, it) }
     }
 }

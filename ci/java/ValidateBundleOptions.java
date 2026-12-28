@@ -5,7 +5,7 @@ import java.io.*;
 import java.util.*;
 import java.util.zip.ZipFile;
 
-/** Check real loader metadata and dependency closure for all 512 toggle combinations. */
+/** Check real loader metadata and dependency closure for all 1024 toggle combinations. */
 public class ValidateBundleOptions {
     private static void visit(Patch<?> patch, Set<Patch<?>> closure) {
         if (closure.add(patch)) for (Patch<?> dependency : patch.getDependencies()) visit(dependency, closure);
@@ -15,7 +15,7 @@ public class ValidateBundleOptions {
         PatchLoader loader = args.length > 1
             ? new PatchLoader.Dex(Set.of(bundle), new File(args[1]))
             : new PatchLoader.Jar(Set.of(bundle));
-        Set<String> expected = Set.of("Selectable map themes", "Detailed report icons at normal sizes", "Rank badge selector", "Unlock driver moods", "Android Auto setup", "Selectable report icon packs", "Android Auto police alert distance", "Speed camera sound below speed limit", "Patched YouTube Music support");
+        Set<String> expected = Set.of("Selectable map themes", "Detailed report icons at normal sizes", "Rank badge selector", "Unlock driver moods", "Android Auto setup", "Selectable report icon packs", "Android Auto police alert distance", "Speed camera sound below speed limit", "Patched YouTube Music support", "Instrument cluster map icons");
         List<Patch<?>> options = new ArrayList<>();
         Set<String> names = new HashSet<>();
         for (Patch<?> patch : loader) if (patch.getName() != null) { options.add(patch); names.add(patch.getName()); }
@@ -65,9 +65,9 @@ public class ValidateBundleOptions {
                     streams++;
                 }
             }
-            int expectedStreams = patch.getName().equals("Unlock driver moods") ? 0 : 1;
+            int expectedStreams = Set.of("Unlock driver moods", "Instrument cluster map icons").contains(patch.getName()) ? 0 : 1;
             if (streams != expectedStreams) throw new AssertionError("Unexpected extension count for " + patch.getName() + ": " + streams);
         }
-        System.out.println("PASS: exactly nine independent options, all 512 selection combinations, and separately loadable theme/icon/badge/Android Auto/alert/camera/music extensions on " + System.getProperty("java.vm.name"));
+        System.out.println("PASS: exactly ten independent options, all 1024 selection combinations, and separately loadable theme/icon/badge/Android Auto/alert/camera/music extensions on " + System.getProperty("java.vm.name"));
     }
 }

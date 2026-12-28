@@ -4,7 +4,7 @@ import collections
 import struct
 
 from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
-from capstone.arm64 import ARM64_OP_IMM, ARM64_OP_REG
+from capstone.arm64 import ARM64_OP_IMM, ARM64_OP_REG, ARM64_SFT_LSL
 
 
 def require(value, message):
@@ -132,6 +132,168 @@ def verify_builder(renderer, address):
     raise ValueError('Native report layout: vector initializer has no tail call')
 
 
+def verify_inlined_builder(renderer, address):
+    """Accept the same initializer when the compiler inlined its insertion loop (Waze 5.30.5.0).
+
+    Every instruction must be accounted for: the table is zeroed, its load factor is 1.0, and one
+    helper is called with (table, element) for exactly count elements of a known size.
+    """
+    size = 80
+    decoder = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+    decoder.detail = True
+    offset = renderer.offset(address, size, executable=True)
+    code = list(decoder.disasm(renderer.data[offset:offset + size], address))
+    require(len(code) == size // 4, 'undecodable inlined vector initializer')
+    reg = lambda ins, i: ins.reg_name(ins.operands[i].reg)
+    loops = [i for i, ins in enumerate(code) if ins.mnemonic == 'cbz']
+    require(len(loops) == 1, 'inlined vector initializer has no single loop guard')
+    guard = loops[0]
+    values = {'x0': 'table', 'x1': 'elements', 'x2': ('count', 1)}
+    saved, zero_vectors, stores = {}, set(), set()
+    for index, ins in enumerate(code[:guard]):
+        op = ins.operands
+        if ins.mnemonic == 'stp' and ins.reg_name(op[2].mem.base) == 'sp':
+            require(len(op) == 3 and not stores and ins.writeback == (index == 0), 'unexpected register save')
+            slot = 0 if index == 0 else op[2].mem.disp
+            for register, at in ((reg(ins, 0), slot), (reg(ins, 1), slot + 8)):
+                require(register not in values and register not in saved.values() and at not in saved, 'register saved twice or after use')
+                saved[at] = register
+        elif ins.mnemonic == 'stp':
+            require(values.get(ins.reg_name(op[2].mem.base)) == 'table' and op[2].mem.disp == 0 and not ins.writeback and
+                    {reg(ins, 0), reg(ins, 1)} <= zero_vectors, 'unexpected inlined zeroing')
+            stores.add('zeros')
+        elif ins.mnemonic == 'str':
+            require(values.get(ins.reg_name(op[1].mem.base)) == 'table' and op[1].mem.disp == 32 and not ins.writeback and
+                    reg(ins, 0).startswith('w') and values.get('x' + reg(ins, 0)[1:]) == 0x3f800000, 'unexpected inlined store')
+            stores.add('scale')
+        elif ins.mnemonic == 'movi':
+            require(op[1].imm == 0, 'unexpected inlined vector constant')
+            zero_vectors.add(reg(ins, 0).split('.')[0].replace('v', 'q'))
+        else:
+            value = None
+            if ins.mnemonic == 'mov' and op[1].type == ARM64_OP_REG:
+                value = values.get(reg(ins, 1))
+            elif ins.mnemonic == 'mov' and op[1].type == ARM64_OP_IMM:
+                value = op[1].imm
+            elif ins.mnemonic == 'lsl' and op[2].type == ARM64_OP_IMM:
+                source = values.get(reg(ins, 1))
+                value = ('count', source[1] << op[2].imm) if isinstance(source, tuple) else None
+            elif ins.mnemonic == 'add' and op[2].type == ARM64_OP_REG and op[2].shift.type in (0, ARM64_SFT_LSL):
+                left, right = values.get(reg(ins, 1)), values.get(reg(ins, 2))
+                if isinstance(left, tuple) and isinstance(right, tuple):
+                    value = ('count', left[1] + (right[1] << op[2].shift.value))
+            elif ins.mnemonic == 'mul':
+                left, right = values.get(reg(ins, 1)), values.get(reg(ins, 2))
+                if isinstance(left, tuple) and isinstance(right, int):
+                    value = ('count', left[1] * right)
+            require(value is not None, 'unsupported inlined vector initializer operation ' + ins.mnemonic)
+            values['x' + reg(ins, 0)[1:]] = value
+    kept = {register: values[register] for register in saved.values() if register in values}
+    remaining = values.get(reg(code[guard], 0))
+    require(stores == {'scale', 'zeros'} and isinstance(remaining, tuple) and remaining[1] in (32, 48, 72),
+            'unrecognised inlined vector element geometry')
+    stride = remaining[1]
+    counter = reg(code[guard], 0)
+    body = code[guard + 1:guard + 7]
+    require([ins.mnemonic for ins in body] == ['mov', 'mov', 'bl', 'add', 'sub', 'cbnz'], 'unrecognised inlined insertion loop')
+    arguments = {reg(ins, 0): reg(ins, 1) for ins in body[:2] if ins.operands[1].type == ARM64_OP_REG}
+    require(set(arguments) == {'x0', 'x1'} and kept.get(arguments['x0']) == 'table' and kept.get(arguments['x1']) == 'elements' and
+            counter in kept and counter not in arguments.values(), 'inlined loop passes unexpected arguments')
+    for ins, register in ((body[3], arguments['x1']), (body[4], counter)):
+        require(reg(ins, 0) == reg(ins, 1) == register and ins.operands[2].type == ARM64_OP_IMM and
+                ins.operands[2].imm << ins.operands[2].shift.value == stride, 'inlined loop step differs from the element size')
+    renderer.offset(body[2].operands[0].imm, 4, executable=True)
+    after = guard + 7
+    require(reg(body[5], 0) == counter and body[5].operands[1].imm == body[0].address and
+            code[guard].operands[1].imm == code[after].address, 'inlined loop bounds changed')
+    # The same registers must be restored from the same slots before returning.
+    restored, frame, base = {}, -code[0].operands[2].mem.disp, 0
+    for ins in code[after:]:
+        if ins.mnemonic == 'ret':
+            require(restored == saved and base == frame, 'inlined vector initializer does not restore its frame')
+            return stride
+        require(ins.mnemonic == 'ldp' and ins.reg_name(ins.operands[2].mem.base) == 'sp' and base == 0, 'unexpected inlined epilogue')
+        slot = 0 if ins.writeback else ins.operands[2].mem.disp
+        restored[slot], restored[slot + 8] = reg(ins, 0), reg(ins, 1)
+        if ins.writeback:
+            base = ins.operands[3].imm if len(ins.operands) > 3 else ins.operands[2].mem.disp
+    raise ValueError('Native report layout: inlined vector initializer has no return')
+
+
+def verify_any_builder(renderer, address):
+    try:
+        return verify_builder(renderer, address)
+    except (ValueError, IndexError):
+        return verify_inlined_builder(renderer, address)
+
+
+def string_initializer(renderer, constructor):
+    """The helper behind the shared constructor, or None if that relationship cannot be proven.
+
+    The constructor initialises an optional string: helper(object, name), then object[24] = 1.
+    Compilers may inline it, leaving direct helper calls, or move its pieces into tiny fragments.
+    """
+    decoder = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+    decoder.detail = True
+
+    def decode(address, count):
+        offset = renderer.offset(address, count * 4, executable=True)
+        return list(decoder.disasm(renderer.data[offset:offset + count * 4], address))
+
+    def fragment(address):
+        """A frameless run of at most three moves or flag stores ending in a return or tail call."""
+        for index, ins in enumerate(decode(address, 4)):
+            if ins.mnemonic in ('ret', 'b'):
+                return index > 0
+            if ins.mnemonic not in ('mov', 'strb'):
+                return False
+        return False
+
+    values = {'x0': 'object', 'x1': 'name'}
+    helpers = []
+    flags = 0
+
+    def run(address, nested):
+        nonlocal flags
+        for ins in decode(address, 4 if nested else 8):
+            op = ins.operands
+            if ins.mnemonic in ('b', 'bl'):
+                target = op[0].imm
+                if ins.mnemonic == 'bl' and not nested and fragment(target):
+                    if not run(target, True):
+                        return False
+                    continue
+                if ins.mnemonic == 'b' and not nested:
+                    return False
+                if helpers or values.get('x0') != 'object' or values.get('x1') != 'name':
+                    return False
+                helpers.append(target)
+                for register in list(values):
+                    if int(register[1:]) <= 18:
+                        del values[register]
+                if ins.mnemonic == 'b':
+                    return True
+            elif ins.mnemonic == 'ret':
+                return True
+            elif ins.mnemonic == 'mov':
+                value = op[1].imm if op[1].type == ARM64_OP_IMM else values.get('x' + ins.reg_name(op[1].reg)[1:])
+                values['x' + ins.reg_name(op[0].reg)[1:]] = value
+            elif ins.mnemonic == 'strb':
+                if (not helpers or values.get(ins.reg_name(op[1].mem.base)) != 'object' or op[1].mem.disp != 24 or
+                        values.get('x' + ins.reg_name(op[0].reg)[1:]) != 1):
+                    return False
+                flags += 1
+            elif ins.mnemonic not in ('stp', 'ldp') or nested or ins.reg_name(op[2].mem.base) != 'sp':
+                return False
+        return False
+
+    try:
+        proven = run(constructor, False)
+    except (ValueError, IndexError):
+        return None
+    return helpers[0] if proven and len(helpers) == 1 and flags == 1 else None
+
+
 def discover_layout(renderer, templates, catalog, warnings=None):
     streams = [list(calls_in(renderer, start, end)) for start, end in candidate_ranges(renderer, templates)]
     references = collections.defaultdict(list)
@@ -167,6 +329,7 @@ def discover_groups(renderer, streams, constructor, templates, catalog, warnings
     groups = []
     builders = set()
     helper_strides = {}
+    initializer = string_initializer(renderer, constructor)
     for stream in streams:
         pending = []
         for call in stream:
@@ -176,10 +339,14 @@ def discover_groups(renderer, streams, constructor, templates, catalog, warnings
                 pending = []
             elif call['target'] == constructor:
                 pending.append(call)
+            elif call['target'] == initializer and call['name']:
+                # An inlined constructor still names its icon, but is not a call site we can redirect.
+                require(call['name'] not in templates, 'sized report icon uses an inlined constructor')
+                pending.append(call)
             else:
                 if call['target'] not in helper_strides:
                     try:
-                        helper_strides[call['target']] = verify_builder(renderer, call['target'])
+                        helper_strides[call['target']] = verify_any_builder(renderer, call['target'])
                     except (ValueError, IndexError):
                         helper_strides[call['target']] = None
                 if helper_strides[call['target']] is None:

@@ -3,21 +3,24 @@
 ## Nightly releases
 
 GitHub Actions checks APKMirror **every six hours** (00:00, 06:00, 12:00 and 18:00 UTC;
-GitHub often starts scheduled runs late). APKMirror rate-limits CI runners, so each
-request backs off for up to about 14 minutes (longer if APKMirror sends `Retry-After`)
-before the run fails; the next scheduled run tries again.
+GitHub often starts scheduled runs late). APKMirror often blocks CI runners, so each
+request is retried twice within a few minutes and the run then uses APKPure instead.
+If both are unavailable the run fails and the next scheduled run tries again. Changed
+APKMirror page content is an error, not a reason to fall back.
 It compares against all published Waze releases, regardless of patch bundle series.
 Only a higher upstream versionCode with no version-number downgrade triggers a
 build and release. The same or an older Waze build stops before downloading the
 app or setting up the Android build toolchain.
 Otherwise it downloads the newest uploaded release's ARM64 package, verifies
-Waze's original signing certificate on every split, and attempts all nine patches.
+Waze's original signing certificate on every split, and attempts all ten patches.
 
 A successful release contains:
 
 - The **untouched original** `.apkm` split package (or `.apk` if upstream supplies one).
-- A signed **pre-patched ARM64 APK** with all nine patches.
-- An updated **`.mpp` Morphe bundle** with nine separate options targeting that version.
+  After an APKPure fallback it is an `.apkm` holding the same Google Play splits,
+  byte for byte, repackaged from APKPure's XAPK. It has fewer screen-density splits.
+- A signed **pre-patched ARM64 APK** with all ten patches.
+- An updated **`.mpp` Morphe bundle** with ten separate options targeting that version.
 - Patch results, build metadata and SHA-256 checksums.
 
 Original split packages need a split-package installer or Morphe. The patched
@@ -31,7 +34,7 @@ A new version is an **attempted port**, not guaranteed compatibility. The native
 icon-sizing builder discovers renderer functions, report groups and call sites; bytecode
 and theme patches also validate their targets. If Waze changes these, the job
 fails, retains diagnostics for 14 days and publishes nothing. It retries on the
-next night until fixed. It never silently ships a subset of the nine patches.
+next night until fixed. It never silently ships a subset of the ten patches.
 CI validates patching, bundle choices, signatures, package metadata and alignment;
 it does not perform a phone/emulator runtime test.
 
@@ -65,7 +68,7 @@ public Morphe source. The publishing step rechecks the gate before any upload.
 
 For an installable test APK, run the workflow with `quick=true`. It rebuilds the
 newest published Waze from the original stored in that release (no APKMirror),
-applies all nine patches, validates that APK, and signs it with the release key,
+applies all ten patches, validates that APK, and signs it with the release key,
 so it installs over an existing release build. It skips the older pinned versions,
 single-patch APKs and obfuscation tests, so it takes minutes instead of about
 half an hour. Download the APK from the run's `waze-build` artifact.
@@ -96,6 +99,10 @@ Keep a secure backup of this key: changing it prevents seamless APK updates.
 Keys, personal phone captures, browser profiles and downloaded Waze packages are
 excluded from Git. The small companion APK is pinned and included alongside its
 source in `companion/`.
+
+If the repository is private, the workflows read its release assets through the GitHub
+API with the job token. Phones cannot: Morphe needs the repository to be public to
+download the patch source, bundle or APKs.
 
 Enable Actions on the default branch. A private repository may consume GitHub
 Actions minutes/storage from your account plan. Scheduled runs can be delayed by
@@ -145,9 +152,9 @@ fixture assets unchanged; new fixtures must have a hosted URL and pinned SHA-256
 Downloads use a temporary file, verify its hash before caching it, and retry
 transient transport errors up to three times. Package identity and original Waze
 signatures are still verified before patching. Their native profiles are generated before packaging
-the bundle. Full-support fixtures rebuild all nine patches without forcing
-compatibility. The January fixture separately requires seven successful patches
-and rejection of its unsupported inlined native layout. Only that diagnostic
+the bundle. Full-support fixtures rebuild all ten patches without forcing
+compatibility. The January fixture separately requires eight successful patches,
+and rejection of its unsupported inlined native layout and cluster map. Only that diagnostic
 build bypasses the version list, after original signatures and hashes are checked;
 it is never published as an installable release.
 Changed helpers, missing constructor calls, ambiguous matches, incorrect image
@@ -172,7 +179,7 @@ between runs to check that the selector does not cache old IDs. Native queue and
 login APIs used by reflection are checked before injecting the extensions.
 
 The release build also rewrites the pinned 5.24.5.0 fixture with nine renamed
-classes and at least thirty-one renamed methods, then applies all nine patches and inspects
+classes and at least thirty-one renamed methods, then applies all ten patches and inspects
 the resulting hooks and runtime bindings. A second fixture adds a competing
 resource hook and must be rejected. Only these synthetic fixtures bypass the
 original certificate check. They are never published or installed. These tests
@@ -187,6 +194,19 @@ the receiver through compiler-generated moves and null checks. Server config
 refresh hooks use the inherited JNI callback, not a renamed Java delegate or the
 to-server notification. Ambiguous startup, queue, singleton and guest candidates,
 false/unknown readiness and missing server callbacks are rejected.
+
+Waze 5.30.5.0 lower-cased its startup JNI methods and replaced `NativeManager`'s
+queue, login and guest methods. There the bridges use the native dispatcher interface
+returned by `NativeManager`, `isLoggedInImplNTV`, and the profile lookup Waze itself
+uses. Each is matched by structure and rejected when missing or ambiguous.
+The same release split the mood catalogue loader into two wrappers, dropped `Context`
+parameters from the mood manager, loads audio partners from `SdkConfigurationProto`,
+and inlined parts of two native icon helpers. The older shapes are still matched as before.
+
+The cluster map builder is found through the server flag's reader and the two alert
+option classes, which are identified by their `toString` labels. The route-only
+argument is proven from the field that follows each label, so a parameter reorder
+is rejected instead of changing another option.
 
 The fast matrix exercises these production matchers on every pinned version,
 including both the 2023 handler layout and the current native-looper layout.
@@ -217,14 +237,14 @@ Older scripts may require ignored local analysis fixtures and Android tools;
 This is an independent custom-patch project. Waze, Google Maps and Morphe are
 third-party products; their names are used to describe compatibility.
 
-The release build verifies all 512 patch-selection dependency combinations, tests
+The release build verifies all 1024 patch-selection dependency combinations, tests
 settings row composition in all 65 subsets/orders using JVM view fixtures, and
 patches the original package with themes alone, icons alone, Android Auto alone, alert distance alone, camera sound alone,
-YouTube Music alone and all nine options. APK checks confirm that unchecked features add no classes,
+YouTube Music alone, cluster icons alone and all ten options. APK checks confirm that unchecked features add no classes,
 assets, settings hooks or companion components. These checks do not replace a
 physical-device runtime test.
 
-All nine options share a hidden version refresh so changing the selection can
+All ten options share a hidden version refresh so changing the selection can
 update a previous patched installation and refresh Waze's extracted skins.
 It does not enable any unchecked feature.
 

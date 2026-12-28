@@ -100,8 +100,15 @@ internal fun BytecodePatchContext.assetLoader(): MutableMethod = findMethod("ski
         "res/skins/default/" in method.strings() && isSkinAssetLoader(method, classDefBy(method.definingClass).methods.toList())
 }
 
+/** Application fields read from the receiver's own class; Waze 5.30.5.0 uses one instead of a Context parameter. */
+internal fun applicationFields(method: Method): List<FieldReference> = method.code().mapNotNull { instruction ->
+    ((instruction as? ReferenceInstruction)?.reference as? FieldReference)?.takeIf {
+        instruction.opcode == Opcode.IGET_OBJECT && it.definingClass == method.definingClass && it.type == "Landroid/app/Application;" }
+}.distinct()
+
 internal fun isBadgeRenderer(method: Method): Boolean =
-    method.parameters("Landroid/content/Context;") && method.returnType == "Landroid/graphics/drawable/Drawable;" &&
+    (method.parameters("Landroid/content/Context;") || (method.parameters() && applicationFields(method).size == 1)) &&
+        method.returnType == "Landroid/graphics/drawable/Drawable;" &&
         !AccessFlags.STATIC.isSet(method.accessFlags) &&
         ("_ui.png" in method.strings() || method.strings().containsAll(listOf("_ui", ".png"))) &&
         method.calls().any { ref -> ref.returnType == "Landroid/graphics/drawable/Drawable;" &&
@@ -244,21 +251,25 @@ internal fun constantAt(method: Method, target: Int, register: Int): Long? {
     return states.getOrNull(target)?.get(register)
 }
 
+/** Waze 5.30.5.0 lower-cased these JNI names. Only the two exact spellings are accepted. */
+private val APP_INIT = setOf("AppInitNTV", "appInitNTV")
+private val APP_START = setOf("AppStartNTV", "appStartNTV")
+
 /** Locate startup by JNI semantics, tolerating harmless register moves and padding. */
 internal fun nativeStartupMatch(manager: ClassDef): Pair<Method, Int> {
     val type = manager.type
     val start = manager.methods.filter { method ->
         method.parameters() && method.returnType == "V" &&
-            method.calls().any { it.definingClass == type && it.name == "AppInitNTV" } &&
-            method.calls().any { it.definingClass == type && it.name == "AppStartNTV" }
+            method.calls().any { it.definingClass == type && it.name in APP_INIT } &&
+            method.calls().any { it.definingClass == type && it.name in APP_START }
     }.toList().unique("native startup JNI sequence")
     val code = start.code()
-    fun position(name: String) = code.mapIndexedNotNull { index, instruction ->
+    fun position(names: Set<String>) = code.mapIndexedNotNull { index, instruction ->
         val ref = (instruction as? ReferenceInstruction)?.reference as? MethodReference
-        index.takeIf { ref?.definingClass == type && ref.name == name }
-    }.unique(name)
-    val init = position("AppInitNTV")
-    val launch = position("AppStartNTV")
+        index.takeIf { ref?.definingClass == type && ref.name in names }
+    }.unique(names.first())
+    val init = position(APP_INIT)
+    val launch = position(APP_START)
     val moves = setOf(Opcode.MOVE, Opcode.MOVE_FROM16, Opcode.MOVE_16)
     val constants = setOf(Opcode.CONST_4, Opcode.CONST_16, Opcode.CONST)
     var ready = init + 1
@@ -293,6 +304,11 @@ internal fun runtimeSingleton(owner: ClassDef): Method = owner.methods.filter { 
 /** Older releases expose a null-guarded static wrapper around the native instance queue.
  * Match the complete forwarding contract, including the original runnable and boolean result.
  */
+private fun runtimeSingletonField(getter: Method): FieldReference = getter.code().mapNotNull { instruction ->
+    ((instruction as? ReferenceInstruction)?.reference as? FieldReference)?.takeIf {
+        instruction.opcode == Opcode.SGET_OBJECT && it.definingClass == getter.definingClass && it.type == getter.definingClass }
+}.distinct().unique("native singleton backing field")
+
 internal fun isNativeQueueWrapper(method: Method): Boolean {
     if (!AccessFlags.PUBLIC.isSet(method.accessFlags) || !AccessFlags.STATIC.isSet(method.accessFlags) ||
         !method.parameters("Ljava/lang/Runnable;") || method.returnType != "Z") return false
@@ -374,6 +390,85 @@ internal fun runtimePostTarget(owner: ClassDef, classes: Map<String, ClassDef>):
     return owner.methods.filter { isNativeQueueDelegate(it, classes) }.toList().unique("native looper enqueue")
 }
 
+/** Waze 5.30.5.0 removed every Runnable method returning acceptance from NativeManager. */
+internal fun usesNativeDispatcher(owner: ClassDef) = owner.methods.none {
+    AccessFlags.PUBLIC.isSet(it.accessFlags) && it.parameters("Ljava/lang/Runnable;") && it.returnType == "Z"
+}
+
+/** The native manager's dispatcher getter and the interface method that posts to its looper. */
+internal class WazeBindingsQueue(val getter: Method, val enqueue: Method)
+
+internal fun nativeDispatcherQueue(manager: List<ClassDef>, classes: Map<String, ClassDef>): WazeBindingsQueue {
+    val dispatcher = classes.values.filter { type ->
+        type.methods.any { it.name == "nativeMsgDispatcherNTV" && AccessFlags.NATIVE.isSet(it.accessFlags) }
+    }.unique("native looper dispatcher")
+    if (generateSequence(dispatcher.type) { classes[it]?.superclass }.none { it == "Landroid/os/Handler;" })
+        throw PatchException("Native looper dispatcher is no longer a Handler")
+    // Same behaviour as the former enqueue method: a message on the native looper, without a delay when it is zero.
+    val post = dispatcher.methods.filter { method ->
+        AccessFlags.PUBLIC.isSet(method.accessFlags) && !AccessFlags.STATIC.isSet(method.accessFlags) &&
+            method.parameters("Ljava/lang/Runnable;", "J") && method.returnType == "V" &&
+            method.calls().any { it.definingClass == "Landroid/os/Message;" && it.name == "obtain" &&
+                it.parameterTypes.map(CharSequence::toString) == listOf("Landroid/os/Handler;", "I", "Ljava/lang/Object;") } &&
+            method.calls().any { it.definingClass == "Landroid/os/Message;" && it.name == "sendToTarget" }
+    }.toList().unique("native looper post")
+    val enqueue = dispatcher.interfaces.mapNotNull { classes[it] }.filter { AccessFlags.PUBLIC.isSet(it.accessFlags) }
+        .flatMap { it.methods }.filter { it.name == post.name && it.parameters("Ljava/lang/Runnable;", "J") && it.returnType == "V" }
+        .unique("native dispatcher interface")
+    val getter = manager.flatMap { it.methods }.filter { method ->
+        method.parameters() && method.returnType == enqueue.definingClass && !AccessFlags.STATIC.isSet(method.accessFlags) &&
+            !AccessFlags.PRIVATE.isSet(method.accessFlags) &&
+            method.code().filter { it.opcode != Opcode.NOP }.map { it.opcode } == listOf(Opcode.IGET_OBJECT, Opcode.RETURN_OBJECT)
+    }.unique("native dispatcher getter")
+    return WazeBindingsQueue(getter, enqueue)
+}
+
+/** Waze's own guest check since 5.30.5.0: service -> profile state -> value -> isGuestUser. */
+internal class WazeBindingsGuest(val service: String, val resolver: MethodReference, val state: MethodReference,
+                           val value: MethodReference, val guest: MethodReference)
+
+internal fun guestLookup(manager: List<ClassDef>): WazeBindingsGuest {
+    val shape = listOf(Opcode.CONST_CLASS, Opcode.INVOKE_STATIC, Opcode.MOVE_RESULT_OBJECT, Opcode.CHECK_CAST,
+        Opcode.INVOKE_INTERFACE, Opcode.MOVE_RESULT_OBJECT, Opcode.INVOKE_INTERFACE, Opcode.MOVE_RESULT_OBJECT,
+        Opcode.CHECK_CAST, Opcode.INVOKE_VIRTUAL, Opcode.MOVE_RESULT)
+    return manager.flatMap { it.methods }.flatMap { method ->
+        val code = method.code().filter { it.opcode != Opcode.NOP }
+        code.windowed(shape.size).mapNotNull { window ->
+            if (window.map { it.opcode } != shape) return@mapNotNull null
+            fun call(index: Int) = (window[index] as ReferenceInstruction).reference as MethodReference
+            fun type(index: Int) = ((window[index] as ReferenceInstruction).reference as TypeReference).type
+            val resolver = call(1); val state = call(4); val value = call(6); val guest = call(9)
+            // One register carries every intermediate object, so no other value can reach the check.
+            val register = (window[0] as OneRegisterInstruction).registerA
+            val chained = listOf(2, 3, 5, 7, 8).all { (window[it] as OneRegisterInstruction).registerA == register } &&
+                listOf(1, 4, 6, 9).all { window[it].arguments() == listOf(register) }
+            WazeBindingsGuest(type(0), resolver, state, value, guest).takeIf {
+                chained && guest.name == "isGuestUser" && guest.returnType == "Z" && guest.parameterTypes.isEmpty() &&
+                    isServiceResolver(resolver) && type(3) == type(0) && state.definingClass == type(0) &&
+                    value.definingClass == state.returnType && value.returnType == "Ljava/lang/Object;" && guest.definingClass == type(8)
+            }
+        }
+    }.distinctBy { listOf(it.service, it.resolver, it.state, it.value, it.guest) }.unique("guest profile lookup")
+}
+
+private fun isServiceResolver(ref: MethodReference) = ref.returnType == "Ljava/lang/Object;" &&
+    ref.parameterTypes.map(CharSequence::toString) == listOf("Ljava/lang/Class;")
+
+/** The resolver Waze itself uses to obtain this native manager when it has no static accessor. */
+internal fun serviceResolver(manager: List<ClassDef>, type: String): MethodReference = manager.flatMap { it.methods }.flatMap { method ->
+    method.code().filter { it.opcode != Opcode.NOP }.windowed(4).mapNotNull { window ->
+        if (window.map { it.opcode } != listOf(Opcode.CONST_CLASS, Opcode.INVOKE_STATIC, Opcode.MOVE_RESULT_OBJECT, Opcode.CHECK_CAST) ||
+            listOf(0, 3).any { ((window[it] as ReferenceInstruction).reference as TypeReference).type != type }) return@mapNotNull null
+        ((window[1] as ReferenceInstruction).reference as MethodReference).takeIf(::isServiceResolver)
+    }
+}.distinct().unique("$type resolver")
+
+/** JNI login state, renamed in Waze 5.30.5.0. */
+internal fun loginState(manager: List<ClassDef>): Method = manager.flatMap { it.methods }.filter {
+    it.name == "isLoggedInImplNTV" && it.parameters() && it.returnType == "Z" && AccessFlags.NATIVE.isSet(it.accessFlags) &&
+        !AccessFlags.STATIC.isSet(it.accessFlags) && !AccessFlags.PRIVATE.isSet(it.accessFlags)
+}.unique("native login state")
+
 /** Native callback names are ABI anchors; their owners and Java delegates may be renamed. */
 internal fun configSyncCallback(hierarchy: List<ClassDef>): Method {
     val methods = hierarchy.flatMap { it.methods }.filter { it.parameters() && it.returnType == "V" }
@@ -447,18 +542,32 @@ private fun BytecodePatchContext.runtimeAliases(config: Boolean, account: Boolea
     if (!exists(native, "Post", "Z", "Ljava/lang/Runnable;")) {
         val classes = mutableMapOf<String, ClassDef>()
         classDefForEach { classes[it.type] = it }
-        val target = runtimePostTarget(classDefBy(native), classes)
-        if (AccessFlags.STATIC.isSet(target.accessFlags)) {
-            bridge(native, "Post", "Z", true, listOf("Ljava/lang/Runnable;"), 2,
-                "invoke-static {p0}, $target\nmove-result v0\nreturn v0")
+        if (usesNativeDispatcher(classDefBy(native))) {
+            val queue = nativeDispatcherQueue(hierarchy(native).toList(), classes)
+            val field = runtimeSingletonField(singleton(native))
+            bridge(native, "Post", "Z", true, listOf("Ljava/lang/Runnable;"), 4, """
+                sget-object v0, $field
+                if-eqz v0, :unavailable
+                invoke-virtual {v0}, ${queue.getter}
+                move-result-object v0
+                const-wide/16 v1, 0x0
+                invoke-interface {v0, p0, v1, v2}, ${queue.enqueue}
+                const/4 v0, 0x1
+                return v0
+                :unavailable
+                const/4 v0, 0x0
+                return v0
+            """)
         } else {
-            val getter = singleton(native)
-            val field = getter.code().mapNotNull { instruction ->
-                ((instruction as? ReferenceInstruction)?.reference as? FieldReference)?.takeIf {
-                    instruction.opcode == Opcode.SGET_OBJECT && it.definingClass == native && it.type == native }
-            }.distinct().unique("native singleton backing field")
-            bridge(native, "Post", "Z", true, listOf("Ljava/lang/Runnable;"), 2,
-                "sget-object v0, $field\nif-eqz v0, :unavailable\ninvoke-virtual {v0, p0}, $target\nmove-result v0\nreturn v0\n:unavailable\nconst/4 v0, 0x0\nreturn v0")
+            val target = runtimePostTarget(classDefBy(native), classes)
+            if (AccessFlags.STATIC.isSet(target.accessFlags)) {
+                bridge(native, "Post", "Z", true, listOf("Ljava/lang/Runnable;"), 2,
+                    "invoke-static {p0}, $target\nmove-result v0\nreturn v0")
+            } else {
+                val field = runtimeSingletonField(singleton(native))
+                bridge(native, "Post", "Z", true, listOf("Ljava/lang/Runnable;"), 2,
+                    "sget-object v0, $field\nif-eqz v0, :unavailable\ninvoke-virtual {v0, p0}, $target\nmove-result v0\nreturn v0\n:unavailable\nconst/4 v0, 0x0\nreturn v0")
+            }
         }
     }
     if (config || account) {
@@ -472,8 +581,32 @@ private fun BytecodePatchContext.runtimeAliases(config: Boolean, account: Boolea
     if (config) singletonAlias("Lcom/waze/ConfigManager;")
     if (account) {
         val type = "Lcom/waze/mywaze/MyWazeNativeManager;"
-        singletonAlias(type)
-        if (!exists(type, "isGuestUser", "Z")) {
+        val manager = hierarchy(native).toList()
+        val nativeGuest = hierarchy(type).any { owner -> owner.methods.any { it.name == "isGuestUserNTV" } }
+        if (nativeGuest) singletonAlias(type) else if (!exists(type, "getInstance", type))
+            bridge(type, "getInstance", type, true, emptyList(), 1,
+                "const-class v0, $type\ninvoke-static {v0}, ${serviceResolver(manager, type)}\nmove-result-object v0\ncheck-cast v0, $type\nreturn-object v0")
+        if (!exists(native, "isLoggedInNTV", "Z"))
+            bridge(native, "isLoggedInNTV", "Z", false, emptyList(), 2,
+                "invoke-virtual {p0}, ${loginState(manager)}\nmove-result v0\nreturn v0")
+        if (!nativeGuest && !exists(type, "isGuestUser", "Z")) {
+            val lookup = guestLookup(manager)
+            bridge(type, "isGuestUser", "Z", false, emptyList(), 2, """
+                const-class v0, ${lookup.service}
+                invoke-static {v0}, ${lookup.resolver}
+                move-result-object v0
+                check-cast v0, ${lookup.service}
+                invoke-interface {v0}, ${lookup.state}
+                move-result-object v0
+                invoke-interface {v0}, ${lookup.value}
+                move-result-object v0
+                check-cast v0, ${lookup.guest.definingClass}
+                invoke-virtual {v0}, ${lookup.guest}
+                move-result v0
+                return v0
+            """)
+        }
+        if (nativeGuest && !exists(type, "isGuestUser", "Z")) {
             val target = runtimeGuestAccessor(type, hierarchy(type).toList())
             bridge(type, "isGuestUser", "Z", false, emptyList(), 2,
                 "invoke-virtual {p0}, $target\nmove-result v0\nreturn v0")

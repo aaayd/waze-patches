@@ -1,14 +1,14 @@
 # Waze Custom Patches
 
 Google Maps and OLED themes, Google Maps report icons, normal-sized detailed
-report markers, a local badge selector, unlocked driver moods and Android Auto setup.
-Nine separate patches in one Morphe source.
+report markers, a local badge selector, unlocked driver moods, Android Auto setup and
+report icons on the car's instrument cluster map. Ten separate patches in one Morphe source.
 
 ## Install with Morphe
 
 1. Install [Morphe](https://morphe.software/) and [add this patch source](https://morphe.software/add-source?github=aaayd/waze-custom-patches&name=Waze%20Custom%20Patches).
 2. Download the **original ARM64 `.apkm`** from the [latest release](https://github.com/aaayd/waze-custom-patches/releases/latest).
-3. In Morphe, choose Waze and select that file from Downloads. Select the features you want from the nine independent patches listed below.
+3. In Morphe, choose Waze and select that file from Downloads. Select the features you want from the ten independent patches listed below.
 4. Patch and install Waze, then open it and sign in.
 
 Prefer a ready-made app? Install the **patched ARM64 `.apk`** from the same release.
@@ -37,8 +37,9 @@ Or download the `.mpp` from the latest release and select it through
 - **Speed camera sound below speed limit:** enable camera audio at or below the limit.
 - **Patched YouTube Music support:** choose a Morphe or ReVanced YouTube Music in Waze's audio player.
 - **Android Auto police alert distance:** adjust when police/enforcement heads-up alerts appear.
+- **Instrument cluster map icons:** always show speed cameras, police, closures and other reports on the cluster map.
 
-Enable any combination. The ready-made APK includes all nine.
+Enable any combination. The ready-made APK includes all ten.
 
 ## Themes and icons
 
@@ -69,6 +70,19 @@ Use it before removing this patch if you want those original values back.
 This changes the Android Auto heads-up distance settings. Waze still needs an
 available report, and spoken warnings follow its own rules. Actual in-car alert
 timing needs your test; automated checks verify the patch and config handling.
+
+## Instrument cluster map icons
+
+Waze can draw a second map on the car's instrument cluster (behind the wheel).
+It normally shows no report icons there: Waze only adds them when a setting sent by
+its servers is on, and then only for reports along your route. Screen size or
+resolution is not involved.
+
+Enable **Instrument cluster map icons** when patching to always show the same speed
+cameras, police, road closures and other reports as the main map, with or without a
+route. No extra setup is needed. The main map and the server setting are not changed.
+Requires Waze 5.18.5.0 or later. Your car and Android Auto must already show the Waze
+map on the cluster; how it looks there still needs your test.
 
 ## Speed camera sound below the limit
 
@@ -111,9 +125,9 @@ playback control needs your test on a phone.
 
 The current [pinned compatibility matrix](ci/compatibility_fixtures.json) covers
 **4.100.1.0, 5.15.5.0, 5.18.5.0, 5.21.0.0, 5.24.0.2, 5.24.5.0, 5.26.0.0,
-5.28.5.0 and 5.28.90.901**, ARM64. All nine patches are build-tested except
-**Detailed report icons at normal sizes** on 4.100.1.0 and 5.15.5.0, whose older
-inlined renderer remains unsupported.
+5.28.5.0 and 5.28.90.901**, ARM64. All ten patches are build-tested except
+**Detailed report icons at normal sizes** and **Instrument cluster map icons** on
+4.100.1.0 and 5.15.5.0, whose older renderer and cluster map are unsupported.
 
 Every push and pull request tests runtime discovery across these versions,
 including deliberately renamed methods, fields and base classes. Nightly builds

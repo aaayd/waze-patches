@@ -12,12 +12,17 @@ import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 
 private const val MUSIC_EXTENSION = "Llocal/wazemaps/music/PatchedYouTubeMusic;"
 private const val NATIVE_MANAGER = "Lcom/waze/NativeManager;"
+private const val PARTNER_PROTO = "Lcom/waze/jni/protos/SdkConfigurationProto;"
 
 private fun loadsPartnerConfig(method: Method, index: Int): Boolean {
     val instruction = method.code()[index]
     val ref = (instruction as? ReferenceInstruction)?.reference as? MethodReference ?: return false
-    return instruction.opcode in setOf(Opcode.INVOKE_VIRTUAL, Opcode.INVOKE_VIRTUAL_RANGE) && ref.definingClass == NATIVE_MANAGER &&
-        ref.parameterTypes.isEmpty() && ref.returnType == method.definingClass
+    if (ref.returnType != method.definingClass) return false
+    return if (instruction.opcode in setOf(Opcode.INVOKE_VIRTUAL, Opcode.INVOKE_VIRTUAL_RANGE))
+        ref.definingClass == NATIVE_MANAGER && ref.parameterTypes.isEmpty()
+    else // Since Waze 5.30.5.0 the configuration is converted here from the server's protobuf state.
+        instruction.opcode in setOf(Opcode.INVOKE_STATIC, Opcode.INVOKE_STATIC_RANGE) &&
+            ref.parameterTypes.map(CharSequence::toString) == listOf(PARTNER_PROTO)
 }
 
 /** The synchronized refresh that turns the native partner configuration into the audio app map. */

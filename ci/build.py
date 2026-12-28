@@ -1,4 +1,4 @@
-"""Portable, fail-closed nine-patch release builder. Requires JDK 21 + Android SDK 36."""
+"""Portable, fail-closed ten-patch release builder. Requires JDK 21 + Android SDK 36."""
 import argparse
 import hashlib
 import json
@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 from release_config import BUNDLE_SERIES, RELEASE_NOTES
+from github_assets import asset_request
 from alignment import normalise_native_alignment
 from native_icons import prepare_profile, verify_patched_apk
 
@@ -22,7 +23,7 @@ COMPANION_HASH = "e5d442454418efd4ff438b3ed3f6bfa5a3aee78f52616625cb25ce0ec8855b
 WAZE_CERT = "03637f6c5d8f604e6fdb79a6ffbfa578de4e318f8da22fc6106665247f8807d7"
 OPTIONS = {"Selectable map themes", "Detailed report icons at normal sizes",
            "Rank badge selector", "Unlock driver moods", "Android Auto setup", "Selectable report icon packs", "Android Auto police alert distance", "Speed camera sound below speed limit",
-           "Patched YouTube Music support"}
+           "Patched YouTube Music support", "Instrument cluster map icons"}
 
 
 def sha(path):
@@ -43,7 +44,7 @@ def fetch_fixture(fixture, destination):
     for attempt in range(1, 4):
         print(f"Downloading compatibility fixture {version} (attempt {attempt}/3): {url}", flush=True)
         try:
-            with urlopen(url, timeout=120) as response, temporary.open("wb") as target:
+            with urlopen(asset_request(url), timeout=120) as response, temporary.open("wb") as target:
                 shutil.copyfileobj(response, target)
             if sha(temporary) != fixture["sha256"]:
                 raise ValueError(f"Compatibility fixture {version} checksum changed: {url}")
@@ -274,25 +275,26 @@ def main():
     result = json.loads(report.read_text())
     if (result.get("failedPatches") or {x["name"] for x in result.get("appliedPatches", [])} != OPTIONS
             or not result.get("patchingSteps") or any(not x["success"] for x in result["patchingSteps"])):
-        raise ValueError("All nine patches must succeed before publishing")
+        raise ValueError("All ten patches must succeed before publishing")
     run(java, "-Xmx2g", "-cp", mood_cp, "ValidateMoodBinding", unsigned, "--patched")
     run(javac, "-cp", desktop, "-d", work, ROOT / "ci/java/ValidatePatchSelection.java")
     validation_cp = os.pathsep.join([str(work), str(desktop)])
-    run(java, "-cp", validation_cp, "ValidatePatchSelection", unsigned, "true", "true", "true", "true", "true", "true", metadata["version_code"])
+    run(java, "-cp", validation_cp, "ValidatePatchSelection", unsigned, "true", "true", "true", "true", "true", "true", "true", metadata["version_code"])
     if not args.quick:
         run(os.sys.executable, ROOT / "ci/icon_compatibility_regression.py", "--input", source, "--bundle", bundle,
             "--desktop", desktop, "--java", java, "--work", work / "icon-compatibility")
-        for name, theme, icons, auto, alerts, camera, music, filename in [
-                ("Selectable map themes", "true", "false", "false", "false", "false", "false", "themes-only"),
-                ("Selectable report icon packs", "false", "true", "false", "false", "false", "false", "icons-only"),
-                ("Android Auto setup", "false", "false", "true", "false", "false", "false", "aa-only"),
-                ("Android Auto police alert distance", "false", "false", "false", "true", "false", "false", "alerts-only"),
-                ("Speed camera sound below speed limit", "false", "false", "false", "false", "true", "false", "camera-only"),
-                ("Patched YouTube Music support", "false", "false", "false", "false", "false", "true", "music-only")]:
+        for name, theme, icons, auto, alerts, camera, music, cluster, filename in [
+                ("Selectable map themes", "true", "false", "false", "false", "false", "false", "false", "themes-only"),
+                ("Selectable report icon packs", "false", "true", "false", "false", "false", "false", "false", "icons-only"),
+                ("Android Auto setup", "false", "false", "true", "false", "false", "false", "false", "aa-only"),
+                ("Android Auto police alert distance", "false", "false", "false", "true", "false", "false", "false", "alerts-only"),
+                ("Speed camera sound below speed limit", "false", "false", "false", "false", "true", "false", "false", "camera-only"),
+                ("Patched YouTube Music support", "false", "false", "false", "false", "false", "true", "false", "music-only"),
+                ("Instrument cluster map icons", "false", "false", "false", "false", "false", "false", "true", "cluster-only")]:
             subset = work / (filename + ".apk")
             run(java, "-Xmx4g", "-jar", desktop, "patch", "--unsigned", "--bytecode-mode", "STRIP_SAFE",
                 "--striplibs", "arm64-v8a", "--exclusive", "-e", name, "-p", bundle, "-o", subset, source)
-            run(java, "-cp", validation_cp, "ValidatePatchSelection", subset, theme, icons, auto, alerts, camera, music, metadata["version_code"])
+            run(java, "-cp", validation_cp, "ValidatePatchSelection", subset, theme, icons, auto, alerts, camera, music, cluster, metadata["version_code"])
     verify_patched_apk(unsigned, native_report)
     verified_versions = [version]
     for fixture, fixture_source, fixture_work, fixture_report in fixture_inputs:
@@ -310,7 +312,7 @@ def main():
             raise ValueError("Compatibility regression failed for " + fixture["version"])
         if not applied.get("patchingSteps") or any(not step["success"] for step in applied["patchingSteps"]):
             raise ValueError("Compatibility APK reconstruction failed")
-        run(java, "-cp", validation_cp, "ValidatePatchSelection", fixture_apk, "true", "true", "true", "true", "true", "true", fixture["version_code"])
+        run(java, "-cp", validation_cp, "ValidatePatchSelection", fixture_apk, "true", "true", "true", "true", "true", "true", str("Instrument cluster map icons" not in unsupported).lower(), fixture["version_code"])
         run(java, "-Xmx2g", "-cp", mood_cp, "ValidateMoodBinding", fixture_apk, "--patched")
         if fixture_report:
             verify_patched_apk(fixture_apk, fixture_report)
@@ -335,8 +337,8 @@ def main():
                 run(*command, synthetic)
                 applied = json.loads(synthetic_report.read_text())
                 if applied.get("failedPatches") or {x["name"] for x in applied.get("appliedPatches", [])} != OPTIONS:
-                    raise ValueError("Renamed fixture did not apply all nine patches")
-                run(java, "-cp", validation_cp, "ValidatePatchSelection", synthetic_apk, "true", "true", "true", "true", "true", "true", 1030732)
+                    raise ValueError("Renamed fixture did not apply all ten patches")
+                run(java, "-cp", validation_cp, "ValidatePatchSelection", synthetic_apk, "true", "true", "true", "true", "true", "true", "true", 1030732)
                 run(java, "-Xmx2g", "-cp", mood_cp, "ValidateMoodBinding", synthetic_apk, "--patched")
             else:
                 result = subprocess.run([str(x) for x in command + ["--exclusive", "-e", "Selectable map themes", synthetic]],
@@ -369,7 +371,7 @@ def main():
     metadata.update(bundle_version=bundle_version, patched=identity, changes=RELEASE_NOTES, compatible_versions=verified_versions,
                     source_commit=run("git", "rev-parse", "HEAD", capture=True).strip(),
                     quick=args.quick,
-                    validation="Quick build: target version only; compatibility matrix, single-patch APKs and obfuscation tests skipped." if args.quick else "Semantic bytecode and native resource discovery, direct context bridges, data-flow and palette fixtures, full runtime method/base-class/field renaming and behavioral rejection tests across every pinned version, synthetic whole-APK obfuscation, native queue acceptance/rejection and runtime API bridges, ambiguity rejection, native ELF and branch validation, 2023/January seven-patch and April/July/full pinned regressions, missing/mismatched icon fallbacks and schema rejection, all 512 option combinations, independent feature APKs, signatures, package metadata, 16 KiB ZIP alignment. No device runtime test in CI.")
+                    validation="Quick build: target version only; compatibility matrix, single-patch APKs and obfuscation tests skipped." if args.quick else "Semantic bytecode and native resource discovery, direct context bridges, data-flow and palette fixtures, full runtime method/base-class/field renaming and behavioral rejection tests across every pinned version, synthetic whole-APK obfuscation, native queue acceptance/rejection and runtime API bridges, ambiguity rejection, native ELF and branch validation, 2023/January eight-patch and April/July/full pinned regressions, missing/mismatched icon fallbacks and schema rejection, all 1024 option combinations, independent feature APKs, signatures, package metadata, 16 KiB ZIP alignment. No device runtime test in CI.")
     (output / "build-info.json").write_text(json.dumps(metadata, indent=2) + "\n")
     (output / "SHA256SUMS.txt").write_text("".join(f"{sha(p)}  {p.name}\n" for p in sorted(output.iterdir()) if p.is_file()))
     print(f"Release ready: {output}")

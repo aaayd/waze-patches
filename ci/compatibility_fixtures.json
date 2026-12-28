@@ -6,7 +6,8 @@
     "sha256": "c75ea6e94da2c90a635f9fd116cc5b7238c18fa2d3d784a0d6ebef9d96c8eff2",
     "variant_url": "https://www.apkmirror.com/apk/waze/waze-gps-maps-traffic-alerts-live-navigation/waze-gps-maps-traffic-alerts-live-navigation-4-100-1-0-release/waze-navigation-live-traffic-4-100-1-0-android-apk-download/",
     "unsupported_patches": [
-      "Detailed report icons at normal sizes"
+      "Detailed report icons at normal sizes",
+      "Instrument cluster map icons"
     ],
     "url": "https://github.com/aaayd/waze-custom-patches/releases/download/ci-compatibility-fixtures-v1/waze-4.100.1.0-original-arm64.apk"
   },
@@ -29,7 +30,8 @@
     "sha256": "8965f198d8e9aa1f3308b668e9ca1840e37cbadf0c91926512d09599852b11e5",
     "variant_url": "https://www.apkmirror.com/apk/waze/waze-gps-maps-traffic-alerts-live-navigation/waze-navigation-live-traffic-5-15-5-0-release/waze-navigation-live-traffic-5-15-5-0-android-apk-download/",
     "unsupported_patches": [
-      "Detailed report icons at normal sizes"
+      "Detailed report icons at normal sizes",
+      "Instrument cluster map icons"
     ],
     "url": "https://github.com/aaayd/waze-custom-patches/releases/download/ci-compatibility-fixtures-v1/waze-5.15.5.0-original-arm64.apkm"
   },

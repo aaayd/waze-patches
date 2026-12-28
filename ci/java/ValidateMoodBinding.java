@@ -101,8 +101,29 @@ public class ValidateMoodBinding {
             }
         }
     }
+    static List<ClassDef> withLoader(Method loader, java.util.function.Consumer<List<Method>> change) {
+        var owner = classes.stream().filter(c -> c.getType().equals(loader.getDefiningClass())).findFirst().orElseThrow();
+        var methods = new ArrayList<Method>(); owner.getMethods().forEach(methods::add);
+        change.accept(methods);
+        var result = new ArrayList<>(classes); result.remove(owner); result.add(withMethods(owner, methods));
+        return result;
+    }
     static void catalogue(ClassDef manager, boolean patched) {
-        var loader = DriverIconsPatchKt.moodCatalogueLoader(manager, classes);
+        var loaders = DriverIconsPatchKt.moodCatalogueLoaders(manager, classes);
+        for (var loader : loaders) catalogue(manager, loader, patched);
+        if (loaders.size() == 1) return;
+        // Separate wrappers since Waze 5.30.5.0: exactly one per native filter.
+        var first = loaders.get(0); var second = loaders.get(1);
+        if (first.getDefiningClass().equals(manager.getType())) throw new AssertionError("Expected inherited catalogue wrappers");
+        catalogueRejected(() -> DriverIconsPatchKt.moodCatalogueLoaders(manager, withLoader(first, m -> m.remove(first))), "missing wrapper");
+        catalogueRejected(() -> DriverIconsPatchKt.moodCatalogueLoaders(manager, withLoader(first, m -> m.add(copy(first, "ambiguousWrapper", code(first))))), "ambiguous wrapper");
+        catalogueRejected(() -> DriverIconsPatchKt.moodCatalogueLoaders(manager, withLoader(first, m -> {
+            m.remove(first);
+            m.add(copy(second, "sameFilter", code(second)));
+        })), "two wrappers for one filter");
+        System.out.println("PASS split catalogue wrappers " + loaders);
+    }
+    static void catalogue(ClassDef manager, Method loader, boolean patched) {
         var calls = DriverIconsPatchKt.moodCatalogueCalls(manager, loader);
         if (patched) {
             for (var call : calls) {
@@ -146,20 +167,25 @@ public class ValidateMoodBinding {
         var missing = new ArrayList<Instruction>(original);
         missing.set(calls.get(0).getFirst(), new ImmutableInstruction10x(Opcode.NOP));
         catalogueRejected(() -> DriverIconsPatchKt.moodCatalogueCalls(manager, copy(loader, loader.getName(), missing)), "missing native call");
-        var duplicate = new ArrayList<Instruction>(original);
-        duplicate.set(calls.get(1).getFirst(), original.get(calls.get(0).getFirst()));
-        catalogueRejected(() -> DriverIconsPatchKt.moodCatalogueCalls(manager, copy(loader, loader.getName(), duplicate)), "duplicate catalogue kind");
+        boolean single = calls.size() == 1;
+        if (!single) {
+            var duplicate = new ArrayList<Instruction>(original);
+            duplicate.set(calls.get(1).getFirst(), original.get(calls.get(0).getFirst()));
+            catalogueRejected(() -> DriverIconsPatchKt.moodCatalogueCalls(manager, copy(loader, loader.getName(), duplicate)), "duplicate catalogue kind");
+        }
         var noResult = new ArrayList<Instruction>(original);
         noResult.set(calls.get(0).getFirst() + 1, new ImmutableInstruction10x(Opcode.NOP));
         catalogueRejected(() -> DriverIconsPatchKt.moodCatalogueCalls(manager, copy(loader, loader.getName(), noResult)), "missing object result");
-        var owner = classes.stream().filter(c -> c.getType().equals(loader.getDefiningClass())).findFirst().orElseThrow();
-        var ownerMethods = new ArrayList<Method>(); owner.getMethods().forEach(ownerMethods::add);
-        ownerMethods.add(copy(loader, "ambiguousCatalogue", original));
-        var ambiguousOwner = withMethods(owner, ownerMethods);
-        var ambiguousClasses = new ArrayList<>(classes); ambiguousClasses.remove(owner); ambiguousClasses.add(ambiguousOwner);
-        catalogueRejected(() -> DriverIconsPatchKt.moodCatalogueLoader(manager.getType().equals(owner.getType()) ? ambiguousOwner : manager, ambiguousClasses), "ambiguous loader");
+        if (!single) {
+            var owner = classes.stream().filter(c -> c.getType().equals(loader.getDefiningClass())).findFirst().orElseThrow();
+            var ownerMethods = new ArrayList<Method>(); owner.getMethods().forEach(ownerMethods::add);
+            ownerMethods.add(copy(loader, "ambiguousCatalogue", original));
+            var ambiguousOwner = withMethods(owner, ownerMethods);
+            var ambiguousClasses = new ArrayList<>(classes); ambiguousClasses.remove(owner); ambiguousClasses.add(ambiguousOwner);
+            catalogueRejected(() -> DriverIconsPatchKt.moodCatalogueLoaders(manager.getType().equals(owner.getType()) ? ambiguousOwner : manager, ambiguousClasses), "ambiguous loader");
+        }
         var foreignManager = new ImmutableClassDef(manager.getType(), manager.getAccessFlags(), "Ljava/lang/Object;", List.of(), null, Set.of(), manager.getFields(), List.of());
-        catalogueRejected(() -> DriverIconsPatchKt.moodCatalogueLoader(foreignManager, classes), "loader outside manager hierarchy");
+        catalogueRejected(() -> DriverIconsPatchKt.moodCatalogueLoaders(foreignManager, classes), "loader outside manager hierarchy");
         for (var call : calls) {
             var nativeMethod = call.getSecond();
             for (int flags : List.of(nativeMethod.getAccessFlags() | AccessFlags.STATIC.getValue(), nativeMethod.getAccessFlags() & ~AccessFlags.NATIVE.getValue())) {
@@ -200,7 +226,7 @@ public class ValidateMoodBinding {
             var strings = new HashSet<String>();
             for (var instruction : code(method)) if (instruction instanceof ReferenceInstruction ref && ref.getReference() instanceof StringReference string)
                 strings.add(string.getString());
-            if (method.getReturnType().equals("Z") && method.getParameterTypes().toString().equals("[Landroid/content/Context;, Ljava/lang/String;]") &&
+            if (method.getReturnType().equals("Z") && Set.of("[Landroid/content/Context;, Ljava/lang/String;]", "[Ljava/lang/String;]").contains(method.getParameterTypes().toString()) &&
                 strings.containsAll(List.of("wazer_dino", "wazer_8bit", "wazer_robot"))) candidates.add(method);
         }
         if (candidates.size() != 1) throw new AssertionError("Eligibility candidates: " + candidates.size());
@@ -236,14 +262,23 @@ public class ValidateMoodBinding {
                 new ImmutableFieldReference(eligibility.getDefiningClass(), "unrelatedFlag", "Z")));
             rejected(copy(eligibility, eligibility.getName(), invalid), methods, "unrelated eligibility field");
             invalid = new ArrayList<>(code);
-            var call = (FiveRegisterInstruction) code.get(7);
-            invalid.set(7, new ImmutableInstruction35c(Opcode.INVOKE_VIRTUAL, call.getRegisterCount(), call.getRegisterC(), call.getRegisterD(),
+            int equals = 0;
+            while (!(code.get(equals) instanceof ReferenceInstruction ref && ref.getReference().toString().equals("Ljava/lang/String;->equals(Ljava/lang/Object;)Z"))) equals++;
+            var call = (FiveRegisterInstruction) code.get(equals);
+            invalid.set(equals, new ImmutableInstruction35c(Opcode.INVOKE_VIRTUAL, call.getRegisterCount(), call.getRegisterC(), call.getRegisterD(),
                 call.getRegisterE(), call.getRegisterF(), call.getRegisterG(), new ImmutableMethodReference("Ljava/lang/String;", "startsWith", List.of("Ljava/lang/String;"), "Z")));
             rejected(copy(eligibility, eligibility.getName(), invalid), methods, "different eligibility predicate");
             invalid = new ArrayList<>(code);
-            invalid.set(7, new ImmutableInstruction35c(Opcode.INVOKE_VIRTUAL, call.getRegisterCount(), call.getRegisterD(), call.getRegisterC(),
-                call.getRegisterE(), call.getRegisterF(), call.getRegisterG(), ((ReferenceInstruction) code.get(7)).getReference()));
+            invalid.set(equals, new ImmutableInstruction35c(Opcode.INVOKE_VIRTUAL, call.getRegisterCount(), call.getRegisterD(), call.getRegisterC(),
+                call.getRegisterE(), call.getRegisterF(), call.getRegisterG(), ((ReferenceInstruction) code.get(equals)).getReference()));
             rejected(copy(eligibility, eligibility.getName(), invalid), methods, "different predicate arguments");
+            if (code.get(2).getOpcode() == Opcode.IGET_OBJECT) {
+                invalid = new ArrayList<>(code);
+                var application = (TwoRegisterInstruction) code.get(2);
+                invalid.set(2, new ImmutableInstruction22c(Opcode.IGET_OBJECT, application.getRegisterA(), application.getRegisterB(),
+                    new ImmutableFieldReference(eligibility.getDefiningClass(), "unrelatedContext", "Landroid/content/Context;")));
+                rejected(copy(eligibility, eligibility.getName(), invalid), methods, "context from another field");
+            }
             invalid = new ArrayList<>(code);
             int returnIndex = invalid.size() - 1;
             if (invalid.get(returnIndex).getOpcode() != Opcode.RETURN) throw new AssertionError("Expected final return fixture");

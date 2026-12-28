@@ -32,7 +32,8 @@ def main():
         source = ROOT / f"downloads/waze-{fixture['version']}-original-arm64{fixture.get('extension', '.apkm')}"
         fetch_fixture(fixture, source)
         result = subprocess.run([str(java_bin / f"java{suffix}"), "-Xmx3g", "-cp", classpath,
-                                 "ValidateRuntimeBindings", str(source)],
+                                 "ValidateRuntimeBindings", str(source),
+                                 str("Instrument cluster map icons" not in fixture.get("unsupported_patches", [])).lower()],
                                 text=True, encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         log = work / f"{fixture['version']}.log"
         log.write_text(result.stdout, encoding="utf-8")

@@ -148,6 +148,37 @@ public class ValidatePatchSelection {
         method.getImplementation().getInstructions().forEach(result::add);
         return result;
     }
+    /** Bridge to the dispatcher interface used since Waze 5.30.5.0. */
+    static void dispatcherQueue(Map<String, ClassDef> classes, Method post, List<Instruction> code) {
+        String nativeType = "Lcom/waze/NativeManager;";
+        require(code.stream().map(Instruction::getOpcode).toList().equals(List.of(Opcode.SGET_OBJECT, Opcode.IF_EQZ, Opcode.INVOKE_VIRTUAL,
+            Opcode.MOVE_RESULT_OBJECT, Opcode.CONST_WIDE_16, Opcode.INVOKE_INTERFACE, Opcode.CONST_4, Opcode.RETURN, Opcode.CONST_4, Opcode.RETURN)),
+            "Unexpected dispatcher bridge");
+        var field = (FieldReference) ((ReferenceInstruction) code.get(0)).getReference();
+        require(field.getDefiningClass().equals(nativeType) && field.getType().equals(nativeType), "Queue receiver is not native singleton");
+        int nullTarget = 0, unavailable = ((OffsetInstruction) code.get(1)).getCodeOffset() + code.get(0).getCodeUnits();
+        for (int i = 0; i < 8; i++) nullTarget += code.get(i).getCodeUnits();
+        int receiver = ((OneRegisterInstruction) code.get(0)).getRegisterA(), delay = ((OneRegisterInstruction) code.get(4)).getRegisterA();
+        var getter = (FiveRegisterInstruction) code.get(2);
+        var call = (FiveRegisterInstruction) code.get(5);
+        require(unavailable == nullTarget && ((OneRegisterInstruction) code.get(1)).getRegisterA() == receiver &&
+            getter.getRegisterCount() == 1 && getter.getRegisterC() == receiver && ((OneRegisterInstruction) code.get(3)).getRegisterA() == receiver &&
+            ((WideLiteralInstruction) code.get(4)).getWideLiteral() == 0 && call.getRegisterCount() == 4 && call.getRegisterC() == receiver &&
+            call.getRegisterD() == post.getImplementation().getRegisterCount() - 1 && call.getRegisterE() == delay && call.getRegisterF() == delay + 1 &&
+            ((NarrowLiteralInstruction) code.get(6)).getNarrowLiteral() == 1 && ((NarrowLiteralInstruction) code.get(8)).getNarrowLiteral() == 0,
+            "Dispatcher bridge changed receiver, runnable, delay or result");
+        var target = (MethodReference) ((ReferenceInstruction) code.get(5)).getReference();
+        require(((MethodReference) ((ReferenceInstruction) code.get(2)).getReference()).getReturnType().equals(target.getDefiningClass()), "Dispatcher getter type mismatch");
+        int implementations = 0;
+        for (var type : classes.values()) if (type.getInterfaces().contains(target.getDefiningClass())) for (var method : type.getMethods())
+            if (method.getName().equals(target.getName()) && method.getParameterTypes().equals(target.getParameterTypes())) {
+                boolean looper = false;
+                for (var other : type.getMethods()) if (other.getName().equals("nativeMsgDispatcherNTV") && AccessFlags.NATIVE.isSet(other.getAccessFlags())) looper = true;
+                require(looper && methodCalls(method).stream().anyMatch(ref -> ref.getName().equals("sendToTarget")), "Queue bridge targets the wrong dispatcher");
+                implementations++;
+            }
+        require(implementations == 1, "Dispatcher implementations: " + implementations);
+    }
     static void runtimeBindings(Map<String, ClassDef> classes, boolean ready, boolean config, boolean account) {
         String nativeType = "Lcom/waze/NativeManager;";
         var post = runtimeApi(classes, nativeType, "Post", "Z", true, "Ljava/lang/Runnable;");
@@ -164,6 +195,8 @@ public class ValidatePatchSelection {
                 post = runtimeApi(classes, nativeType, ref.getName(), "Z", true, "Ljava/lang/Runnable;");
                 code = instructions(post);
             }
+            if (code.size() == 10) dispatcherQueue(classes, post, code);
+            else {
             require(code.size() == 7 && code.get(0).getOpcode() == Opcode.SGET_OBJECT &&
                 code.get(2).getOpcode() == Opcode.INVOKE_VIRTUAL, "Unexpected native enqueue bridge");
             var field = (FieldReference) ((ReferenceInstruction) code.get(0)).getReference();
@@ -215,6 +248,7 @@ public class ValidatePatchSelection {
                 require(Objects.equals(returned, available && accepted ? 1 : 0) && calls == (available ? 1 : 0),
                     "Native queue bridge loses rejection/null behavior");
             }
+            }
         }
         if (ready) {
             var getter = runtimeApi(classes, nativeType, "isAppStarted", "Z", true);
@@ -223,8 +257,8 @@ public class ValidatePatchSelection {
                 boolean matched = false;
                 for (var method : classes.get(nativeType).getMethods()) if (method.getImplementation() != null) {
                     var code = instructions(method);
-                    for (int i = 1; i < code.size(); i++) if ((calls(code.get(i - 1), nativeType, "AppInitNTV") ||
-                        (i > 1 && calls(code.get(i - 2), nativeType, "AppInitNTV") && code.get(i - 1).getOpcode() == Opcode.CONST_4 &&
+                    for (int i = 1; i < code.size(); i++) if ((startupCall(code.get(i - 1), "AppInitNTV") ||
+                        (i > 1 && startupCall(code.get(i - 2), "AppInitNTV") && code.get(i - 1).getOpcode() == Opcode.CONST_4 &&
                             ((NarrowLiteralInstruction) code.get(i - 1)).getNarrowLiteral() == 1)) &&
                         code.get(i).getOpcode() == Opcode.SPUT_BOOLEAN && ((ReferenceInstruction) code.get(i)).getReference().equals(field)) matched = true;
                 }
@@ -239,6 +273,11 @@ public class ValidatePatchSelection {
             runtimeApi(classes, type, "isGuestUser", "Z", false);
             runtimeApi(classes, nativeType, "isLoggedInNTV", "Z", false);
         }
+    }
+    /** Waze 5.30.5.0 lower-cased the first letter of its startup JNI methods. */
+    static boolean startupCall(Instruction instruction, String name) {
+        return calls(instruction, "Lcom/waze/NativeManager;", name) ||
+            calls(instruction, "Lcom/waze/NativeManager;", Character.toLowerCase(name.charAt(0)) + name.substring(1));
     }
     static void musicHooks(Map<String, ClassDef> classes, boolean music) {
         String type = "Llocal/wazemaps/music/PatchedYouTubeMusic;";
@@ -257,7 +296,8 @@ public class ValidatePatchSelection {
                 ((RegisterRangeInstruction) code.get(i)).getStartRegister() == ((OneRegisterInstruction) code.get(i - 1)).getRegisterA(),
                 "YouTube Music hook must receive the freshly loaded partner configuration");
             var load = (MethodReference) ((ReferenceInstruction) code.get(i - 2)).getReference();
-            require(load.getDefiningClass().equals("Lcom/waze/NativeManager;") && load.getReturnType().equals(refresh.getDefiningClass()),
+            require(load.getReturnType().equals(refresh.getDefiningClass()) && (load.getDefiningClass().equals("Lcom/waze/NativeManager;") ||
+                (code.get(i - 2).getOpcode() == Opcode.INVOKE_STATIC && load.getParameterTypes().equals(List.of("Lcom/waze/jni/protos/SdkConfigurationProto;")))),
                 "YouTube Music hook does not follow the native partner configuration load");
             hooks++;
         }
@@ -268,12 +308,60 @@ public class ValidatePatchSelection {
             ((RegisterRangeInstruction) first).getStartRegister() == icon.getImplementation().getRegisterCount() - 1,
             "YouTube Music icon hook does not receive the package name");
     }
+    /** The cluster map must ignore the server flag and build both alert options without the route restriction. */
+    static void clusterHooks(Map<String, ClassDef> classes, boolean cluster) {
+        List<Method> helpers = methods(classes).stream().filter(m -> m.getName().startsWith("morpheCluster")).toList();
+        require(helpers.size() == (cluster ? 2 : 0), "Cluster icon selection mismatch: " + helpers);
+        if (!cluster) return;
+        String owner = helpers.get(0).getDefiningClass();
+        Set<String> optionTypes = new HashSet<>();
+        for (var helper : helpers) {
+            require(helper.getDefiningClass().equals(owner), "Cluster icon helpers are split across classes");
+            List<Instruction> code = new ArrayList<>();
+            helper.getImplementation().getInstructions().forEach(code::add);
+            require(code.size() == 4 && code.get(1) instanceof NarrowLiteralInstruction zero && zero.getNarrowLiteral() == 0 &&
+                code.get(2) instanceof FiveRegisterInstruction call && calls(code.get(2), helper.getReturnType(), "<init>") &&
+                call.getRegisterD() == ((OneRegisterInstruction) code.get(1)).getRegisterA() &&
+                (call.getRegisterCount() == 2 || call.getRegisterE() == helper.getImplementation().getRegisterCount() - 1),
+                "Cluster icon helper keeps the route restriction: " + helper);
+            optionTypes.add(helper.getReturnType());
+        }
+        var builder = only(methods(classes).stream().filter(m -> m.getDefiningClass().equals(owner) &&
+            methodCalls(m).stream().anyMatch(ref -> ref.getName().startsWith("morpheCluster"))).toList(), "cluster map builder");
+        List<Instruction> code = new ArrayList<>();
+        builder.getImplementation().getInstructions().forEach(code::add);
+        String flagOwner = null, flagName = null;
+        for (var method : methods(classes)) if (!method.getName().equals("<clinit>") && method.getReturnType().equals("Z"))
+            for (var instruction : method.getImplementation().getInstructions())
+                if (instruction instanceof ReferenceInstruction read && read.getReference() instanceof FieldReference field &&
+                        field.getName().equals("CONFIG_VALUE_CAR_LIB_INSTRUMENT_CLUSTER_ALERTS_ENABLED")) {
+                    flagOwner = method.getDefiningClass(); flagName = method.getName();
+                }
+        Set<String> flagOwners = new HashSet<>(classes.get(flagOwner).getInterfaces());
+        flagOwners.add(flagOwner);
+        int options = 0, flags = 0;
+        for (int i = 0; i < code.size(); i++) {
+            if (!(code.get(i) instanceof ReferenceInstruction instruction) || !(instruction.getReference() instanceof MethodReference ref)) continue;
+            require(!(ref.getName().equals("<init>") && optionTypes.contains(ref.getDefiningClass())), "Cluster map still builds a route-only option");
+            if (ref.getName().startsWith("morpheCluster")) {
+                require(code.get(i + 1).getOpcode() == Opcode.MOVE_RESULT_OBJECT, "Cluster option is not stored");
+                options++;
+            } else if (flagOwners.contains(ref.getDefiningClass()) && ref.getName().equals(flagName) && ref.getReturnType().equals("Z")) {
+                int register = ((OneRegisterInstruction) code.get(i + 1)).getRegisterA();
+                require(code.get(i + 2) instanceof NarrowLiteralInstruction one && one.getNarrowLiteral() == 1 &&
+                    ((OneRegisterInstruction) code.get(i + 2)).getRegisterA() == register &&
+                    ((OneRegisterInstruction) code.get(i + 3)).getRegisterA() == register, "Cluster flag is still server controlled");
+                flags++;
+            }
+        }
+        require(options == 2 && flags == 2, "Cluster icon hooks: options=" + options + ", flags=" + flags);
+    }
 
     public static void main(String[] args) throws Exception {
         File apk = new File(args[0]);
         boolean themes = Boolean.parseBoolean(args[1]), icons = Boolean.parseBoolean(args[2]), auto = Boolean.parseBoolean(args[3]), alerts = Boolean.parseBoolean(args[4]);
-        boolean camera = Boolean.parseBoolean(args[5]), music = Boolean.parseBoolean(args[6]);
-        int originalCode = Integer.parseInt(args[7]);
+        boolean camera = Boolean.parseBoolean(args[5]), music = Boolean.parseBoolean(args[6]), cluster = Boolean.parseBoolean(args[7]);
+        int originalCode = Integer.parseInt(args[8]);
         String prefix = "Llocal/wazemaps/themes/";
         Map<String, ClassDef> classes = new HashMap<>();
         var dex = DexFileFactory.loadDexContainer(apk, Opcodes.getDefault());
@@ -364,16 +452,16 @@ public class ValidatePatchSelection {
                 for (var instruction : method.getImplementation().getInstructions())
                     if (calls(instruction, feature[0], "override")) getterHooks++;
             }
-            for (var method : classes.get("Lcom/waze/NativeManager;").getMethods()) if (methodCalls(method).stream().anyMatch(ref -> ref.getDefiningClass().equals("Lcom/waze/NativeManager;") && ref.getName().equals("AppInitNTV"))) {
+            for (var method : classes.get("Lcom/waze/NativeManager;").getMethods()) if (methodCalls(method).stream().anyMatch(ref -> ref.getDefiningClass().equals("Lcom/waze/NativeManager;") && ref.getName().equalsIgnoreCase("AppInitNTV"))) {
                 boolean ready = false, appStart = false, afterInit = false;
                 for (var instruction : method.getImplementation().getInstructions()) {
                     if (instruction.getOpcode() == Opcode.SPUT_BOOLEAN) {
                         var field = (FieldReference) ((ReferenceInstruction) instruction).getReference();
                         if (afterInit && field.getDefiningClass().equals("Lcom/waze/NativeManager;") && field.getType().equals("Z")) ready = true;
                     }
-                    afterInit = calls(instruction, "Lcom/waze/NativeManager;", "AppInitNTV") ||
+                    afterInit = startupCall(instruction, "AppInitNTV") ||
                         (afterInit && instruction.getOpcode() == Opcode.CONST_4 && ((NarrowLiteralInstruction) instruction).getNarrowLiteral() == 1);
-                    if (calls(instruction, "Lcom/waze/NativeManager;", "AppStartNTV")) appStart = true;
+                    if (startupCall(instruction, "AppStartNTV")) appStart = true;
                     if (calls(instruction, feature[0], "applySaved")) {
                         require(ready && !appStart, "Config hook must follow native ready and precede app start");
                         startupHooks++;
@@ -409,6 +497,7 @@ public class ValidatePatchSelection {
             }
         }
         musicHooks(classes, music);
+        clusterHooks(classes, cluster);
         if (themes || icons || alerts || camera || auto) runtimeBindings(classes, alerts || camera || auto, alerts || camera, auto);
         if (themes) bindings(classes, prefix + "ThemeSelector;", true, true);
         if (icons) bindings(classes, prefix + "IconPack;", true, true);
@@ -448,6 +537,6 @@ public class ValidatePatchSelection {
             var query = named(manifest.getManifestElement().getElement("queries"), "package", "local.waze.aainstaller");
             require((query != null) == auto, "Companion query selection mismatch");
         }
-        System.out.println("PASS actual APK: themes=" + themes + ", icons=" + icons + ", Android Auto=" + auto + ", alerts=" + alerts + ", camera sound=" + camera + ", YouTube Music=" + music + "; isolated classes, assets, permissions, components, startup and settings hooks");
+        System.out.println("PASS actual APK: themes=" + themes + ", icons=" + icons + ", Android Auto=" + auto + ", alerts=" + alerts + ", camera sound=" + camera + ", YouTube Music=" + music + ", cluster icons=" + cluster + "; isolated classes, assets, permissions, components, startup and settings hooks");
     }
 }

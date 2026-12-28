@@ -10,6 +10,7 @@ import com.android.tools.smali.dexlib2.immutable.*;
 import com.android.tools.smali.dexlib2.immutable.reference.*;
 import com.android.tools.smali.dexlib2.immutable.instruction.*;
 import com.android.tools.smali.dexlib2.rewriter.*;
+import local.wazemaps.ClusterAlertsPatchKt;
 import local.wazemaps.WazeBindingsKt;
 import java.io.*;
 import java.nio.file.*;
@@ -49,6 +50,13 @@ public class ValidateRuntimeBindings {
     }
     static List<Method> matches(Map<String, ClassDef> classes) {
         var startup = WazeBindingsKt.nativeStartupMatch(classes.get(NATIVE));
+        if (WazeBindingsKt.usesNativeDispatcher(classes.get(NATIVE))) return List.of(startup.getFirst(),
+            WazeBindingsKt.nativeDispatcherQueue(hierarchy(classes, NATIVE), classes).getGetter(),
+            WazeBindingsKt.runtimeSingleton(classes.get(NATIVE)),
+            WazeBindingsKt.runtimeSingleton(classes.get(CONFIG)),
+            WazeBindingsKt.loginState(hierarchy(classes, NATIVE)),
+            WazeBindingsKt.nativeDispatcherQueue(hierarchy(classes, NATIVE), classes).getEnqueue(),
+            WazeBindingsKt.configSyncCallback(hierarchy(classes, CONFIG)));
         var result = new ArrayList<Method>(List.of(startup.getFirst(),
             WazeBindingsKt.runtimePostTarget(classes.get(NATIVE), classes),
             WazeBindingsKt.runtimeSingleton(classes.get(NATIVE)),
@@ -80,16 +88,58 @@ public class ValidateRuntimeBindings {
         catch (Exception expected) { if (expected instanceof PatchException) return; throw new AssertionError("Unexpected error: " + label, expected); }
         throw new AssertionError("Accepted " + label);
     }
+    /** Waze 5.30.5.0 onwards: dispatcher interface, service resolver and profile state. */
+    static void dispatcherCases(Map<String, ClassDef> classes, List<Method> selected) {
+        var getter = selected.get(1); var login = selected.get(4); var enqueue = selected.get(5);
+        var ambiguousGetter = replace(classes, getter, duplicate(getter), true);
+        rejected(() -> WazeBindingsKt.nativeDispatcherQueue(hierarchy(ambiguousGetter, NATIVE), ambiguousGetter), "ambiguous dispatcher getter");
+        var missingEnqueue = replace(classes, enqueue, null, false);
+        rejected(() -> WazeBindingsKt.nativeDispatcherQueue(hierarchy(missingEnqueue, NATIVE), missingEnqueue), "missing dispatcher interface method");
+        Method post = null;
+        for (var owner : classes.values()) for (var method : owner.getMethods()) if (method.getImplementation() != null &&
+                owner.getInterfaces().contains(enqueue.getDefiningClass()) && method.getName().equals(enqueue.getName()) &&
+                method.getParameterTypes().equals(enqueue.getParameterTypes())) post = method;
+        var ambiguousPost = replace(classes, post, duplicate(post), true);
+        rejected(() -> WazeBindingsKt.nativeDispatcherQueue(hierarchy(ambiguousPost, NATIVE), ambiguousPost), "ambiguous looper post");
+        var missingLogin = replace(classes, login, null, false);
+        rejected(() -> WazeBindingsKt.loginState(hierarchy(missingLogin, NATIVE)), "missing login state");
+        WazeBindingsKt.serviceResolver(hierarchy(classes, NATIVE), ACCOUNT);
+        rejected(() -> WazeBindingsKt.serviceResolver(hierarchy(classes, CONFIG), "Lfixture/Missing;"), "missing service resolver");
+        var lookup = WazeBindingsKt.guestLookup(hierarchy(classes, NATIVE));
+        Method guest = null;
+        for (var owner : hierarchy(classes, NATIVE)) for (var method : owner.getMethods())
+            if (code(method).stream().anyMatch(i -> i instanceof ReferenceInstruction r && r.getReference().equals(lookup.getGuest()))) guest = method;
+        var missingGuest = replace(classes, guest, null, false);
+        rejected(() -> WazeBindingsKt.guestLookup(hierarchy(missingGuest, NATIVE)), "missing guest lookup");
+        // The checked profile must be the value read from the profile state, not another object.
+        var instructions = code(guest);
+        int check = -1;
+        for (int i = 0; i < instructions.size(); i++) if (instructions.get(i) instanceof ReferenceInstruction r && r.getReference().equals(lookup.getGuest())) check = i;
+        var wrong = new MutableMethod(guest);
+        int register = ((FiveRegisterInstruction) instructions.get(check)).getRegisterC();
+        wrong.getImplementation().replaceInstruction(check, new BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 1, register + 1, 0, 0, 0, 0,
+            ((ReferenceInstruction) instructions.get(check)).getReference()));
+        var target = guest;
+        rejected(() -> { var changed = replace(classes, target, wrong, false); WazeBindingsKt.guestLookup(hierarchy(changed, NATIVE)); }, "wrong guest receiver");
+        var padded = new MutableMethod(guest);
+        padded.getImplementation().addInstruction(check, new BuilderInstruction10x(Opcode.NOP));
+        WazeBindingsKt.guestLookup(hierarchy(replace(classes, guest, padded, false), NATIVE));
+        System.out.println("PASS dispatcher runtime: " + getter + " -> " + enqueue + "; guest " + lookup.getService() + "; ambiguity/missing/wrong-receiver guards");
+    }
     static void negativeCases(Map<String, ClassDef> classes, List<Method> selected) {
+        boolean dispatcher = WazeBindingsKt.usesNativeDispatcher(classes.get(NATIVE));
+        if (dispatcher) dispatcherCases(classes, selected);
         var start = selected.get(0); var post = selected.get(1); var singleton = selected.get(2); var guest = selected.get(5); var sync = selected.get(6);
         var ambiguousStart = replace(classes, start, duplicate(start), true);
         rejected(() -> WazeBindingsKt.nativeStartupMatch(ambiguousStart.get(NATIVE)), "ambiguous startup");
-        var ambiguousPost = replace(classes, post, duplicate(post), true);
-        rejected(() -> WazeBindingsKt.runtimePostTarget(ambiguousPost.get(NATIVE), ambiguousPost), "ambiguous native queue");
+        if (!dispatcher) {
+            var ambiguousPost = replace(classes, post, duplicate(post), true);
+            rejected(() -> WazeBindingsKt.runtimePostTarget(ambiguousPost.get(NATIVE), ambiguousPost), "ambiguous native queue");
+            var ambiguousGuest = replace(classes, guest, duplicate(guest), true);
+            rejected(() -> WazeBindingsKt.runtimeGuestAccessor(ACCOUNT, hierarchy(ambiguousGuest, ACCOUNT)), "ambiguous guest getter");
+        }
         var ambiguousSingleton = replace(classes, singleton, duplicate(singleton), true);
         rejected(() -> WazeBindingsKt.runtimeSingleton(ambiguousSingleton.get(NATIVE)), "ambiguous singleton");
-        var ambiguousGuest = replace(classes, guest, duplicate(guest), true);
-        rejected(() -> WazeBindingsKt.runtimeGuestAccessor(ACCOUNT, hierarchy(ambiguousGuest, ACCOUNT)), "ambiguous guest getter");
         var absentSync = replace(classes, sync, null, false);
         rejected(() -> WazeBindingsKt.configSyncCallback(hierarchy(absentSync, CONFIG)), "missing server callback (must not use to-server)");
         var changed = new MutableMethod(start);
@@ -103,6 +153,7 @@ public class ValidateRuntimeBindings {
         changed.getImplementation().addInstruction(ready, new BuilderInstruction22x(Opcode.MOVE_FROM16, register, register));
         var padded = replace(classes, start, changed, false);
         WazeBindingsKt.nativeStartupMatch(padded.get(NATIVE));
+        if (dispatcher) return;
         if (AccessFlags.STATIC.isSet(post.getAccessFlags())) {
             var badQueue = new MutableMethod(post);
             var instructions = code(post);
@@ -196,12 +247,45 @@ public class ValidateRuntimeBindings {
         require(names.size() > 30 && types.size() >= 2, "Rename fixture did not exercise sufficient APIs and base classes");
         System.out.println("PASS renamed runtime: " + names.size() + " methods, " + types.size() + " base classes, manager fields; ambiguity/false-ready/wrong-argument guards");
     }
+    /** Cluster alert discovery on real DEX. Versions without the cluster options must be rejected, not guessed. */
+    static void clusterAlerts(Map<String, ClassDef> classes, boolean supported) {
+        if (!supported) {
+            rejected(() -> ClusterAlertsPatchKt.clusterAlertsMatch(classes.values()), "cluster alerts on a version without the options");
+            System.out.println("PASS cluster alerts: unsupported version rejected");
+            return;
+        }
+        var match = ClusterAlertsPatchKt.clusterAlertsMatch(classes.values());
+        var builder = match.getBuilder();
+        require(match.getFlagResults().size() == 2 && match.getOptions().size() == 2, "Cluster alert flag must guard both alert options");
+        rejected(() -> ClusterAlertsPatchKt.clusterAlertsMatch(replace(classes, builder, duplicate(builder), true).values()), "ambiguous cluster map builder");
+        rejected(() -> ClusterAlertsPatchKt.clusterAlertsMatch(replace(classes, builder, null, false).values()), "missing cluster map builder");
+        // A flag result that no longer guards the options must not be forced.
+        var unguarded = new MutableMethod(builder);
+        unguarded.getImplementation().addInstruction(match.getFlagResults().get(0).getFirst() + 1, new BuilderInstruction10x(Opcode.NOP));
+        rejected(() -> ClusterAlertsPatchKt.clusterAlertsMatch(replace(classes, builder, unguarded, false).values()), "unguarded cluster alert flag");
+        // Reordered constructor parameters must not silently change a different option.
+        var constructor = match.getOptions().get(1).getConstructor();
+        Method original = null;
+        for (var method : classes.get(constructor.getDefiningClass()).getMethods()) if (method.equals(constructor)) original = method;
+        var swapped = new MutableMethod(original);
+        var instructions = code(original);
+        int first = original.getImplementation().getRegisterCount() - 2;
+        for (int i = 0; i < instructions.size(); i++) if (instructions.get(i).getOpcode() == Opcode.IPUT_BOOLEAN) {
+            var write = (TwoRegisterInstruction) instructions.get(i);
+            swapped.getImplementation().replaceInstruction(i, new BuilderInstruction22c(Opcode.IPUT_BOOLEAN,
+                write.getRegisterA() == first ? first + 1 : first, write.getRegisterB(), ((ReferenceInstruction) write).getReference()));
+        }
+        var target = original;
+        rejected(() -> ClusterAlertsPatchKt.clusterAlertsMatch(replace(classes, target, swapped, false).values()), "reordered cluster alert arguments");
+        System.out.println("PASS cluster alerts: " + builder + "; ambiguity/missing/unguarded/reordered guards");
+    }
     public static void main(String[] args) throws Exception {
         controlFlow();
         var classes = read(Files.readAllBytes(Path.of(args[0])));
         var selected = matches(classes);
         negativeCases(classes, selected);
         renamed(classes, selected);
+        clusterAlerts(classes, args.length < 2 || Boolean.parseBoolean(args[1]));
         System.out.println("PASS runtime matrix " + args[0] + ": " + selected);
     }
 }

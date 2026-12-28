@@ -151,6 +151,16 @@ public class ValidateDiscovery {
                 "Landroid/graphics/drawable/Drawable;", 1, Set.of(), Set.of(),
                 new ImmutableMethodImplementation(6, code, List.of(), List.of()));
             require(WazeBindingsKt.isBadgeRenderer(method), "Badge artwork overload not recognised: " + parameters);
+            // Waze 5.30.5.0 reads the owner's Application instead of taking a Context.
+            for (String owner : List.of("Lfixture/RenamedMoodOwner;", "Lfixture/Unrelated;")) {
+                var own = new ArrayList<Instruction>(code);
+                own.add(0, new ImmutableInstruction22c(Opcode.IGET_OBJECT, 0, 5, new ImmutableFieldReference(owner, "renamed", "Landroid/app/Application;")));
+                var parameterless = new ImmutableMethod("Lfixture/RenamedMoodOwner;", "renamedBadge", List.of(),
+                    "Landroid/graphics/drawable/Drawable;", 1, Set.of(), Set.of(),
+                    new ImmutableMethodImplementation(6, own, List.of(), List.of()));
+                require(WazeBindingsKt.isBadgeRenderer(parameterless) == owner.equals("Lfixture/RenamedMoodOwner;"),
+                    "Badge renderer context source: " + owner);
+            }
         }
     }
     public static void main(String[] args) {

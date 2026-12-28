@@ -68,11 +68,11 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_listing_honours_bounded_retry_after(self):
         session = Mock()
-        session.get.side_effect = [self.response(429, headers={"Retry-After": "300"}),
+        session.get.side_effect = [self.response(429, headers={"Retry-After": "100"}),
                                    self.response(429, headers={"Retry-After": "86400"}), self.response(200)]
         with patch.object(upstream.time, "sleep") as sleep, contextlib.redirect_stdout(io.StringIO()):
             upstream.page(session, upstream.LISTING)
-        self.assertEqual([call.args[0] for call in sleep.call_args_list], [300, upstream.MAX_RETRY_AFTER])
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [100, upstream.MAX_RETRY_AFTER])
 
     def test_listing_does_not_retry_missing_pages(self):
         session = Mock()

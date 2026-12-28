@@ -73,7 +73,7 @@ class SourceTests(unittest.TestCase):
         report["appliedPatches"].pop()
         files["patch-report.json"] = json.dumps(report).encode()
         seal(release, files)
-        with self.assertRaisesRegex(ValueError, "nine successful"):
+        with self.assertRaisesRegex(ValueError, "ten successful"):
             source.make_manifest(release, files)
 
     def test_rejects_wrong_version_in_bundle_manifest(self):
