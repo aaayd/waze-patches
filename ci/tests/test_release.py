@@ -269,6 +269,8 @@ class ReleaseGateTests(unittest.TestCase):
             self.assertEqual(fields["build"], "false")
             self.assertEqual(fields["publish"], "false")
             self.assertEqual(fields["source_tag"], waze()["tag"])
+            # The build job restores its input from this output, so no artifact storage is needed.
+            self.assertEqual(json.loads(fields["metadata"]), json.loads(metadata.read_text()))
 
     def test_publisher_rechecks_history_before_uploading_changed_patch_series(self):
         info = {**waze(series="1.99"), "publish": True}

@@ -302,7 +302,8 @@ def main():
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:
                 output.write(f"build={'false' if metadata['skip'] else 'true'}\ntag={metadata['tag']}\n"
                              f"publish={str(metadata['publish']).lower()}\nsource_tag={metadata['source_tag']}\n"
-                             f"quick={str(metadata.get('quick', False)).lower()}\nreason={metadata['reason']}\n")
+                             f"quick={str(metadata.get('quick', False)).lower()}\nreason={metadata['reason']}\n"
+                             f"metadata={json.dumps(metadata)}\n")
     else:
         metadata = json.loads(metadata_path.read_text())
         path = Path("downloads") / f"waze-{metadata['version']}-original-arm64{metadata['extension']}"

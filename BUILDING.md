@@ -59,10 +59,12 @@ remains in the nightly job.
 On a failed nightly, download the `waze-build` artifact: it includes verified
 input metadata, the main build log, and JSON, text and log diagnostics from
 compatibility fixtures. Captured Android tool failures are included in the log.
+Releases never depend on artifact storage: if the account's quota is full, only
+these diagnostics are lost.
 
 Bump `BUNDLE_SERIES` in `ci/release_config.py` and update `RELEASE_NOTES` when
 changing patches. These changes ship with the next newer Waze build. To test
-them sooner, run the workflow with `force` and download its build artifacts.
+them sooner, run the workflow with `force` and download `waze-test-packages`.
 Changing the patch series does not bypass the Waze version gate or update the
 public Morphe source. The publishing step rechecks the gate before any upload.
 
@@ -71,7 +73,8 @@ newest published Waze from the original stored in that release (no APKMirror),
 applies all ten patches, validates that APK, and signs it with the release key,
 so it installs over an existing release build. It skips the older pinned versions,
 single-patch APKs and obfuscation tests, so it takes minutes instead of about
-half an hour. Download the APK from the run's `waze-build` artifact.
+half an hour. Download the APK from the run's
+`waze-test-packages` artifact, which is kept for three days.
 
 A quick build only publishes when `publish_bundle=true` is also set. That releases
 the current patch bundle for the newest published Waze, without waiting for a

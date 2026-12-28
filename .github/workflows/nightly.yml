@@ -40,6 +40,7 @@ jobs:
       publish: ${{ steps.upstream.outputs.publish }}
       source_tag: ${{ steps.upstream.outputs.source_tag }}
       quick: ${{ steps.upstream.outputs.quick }}
+      metadata: ${{ steps.upstream.outputs.metadata }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -62,10 +63,6 @@ jobs:
           if [[ "$FORCE" == "true" ]]; then args+=(--force); fi
           if [[ -n "$FIXTURE_VERSION" ]]; then args+=(--fixture-version "$FIXTURE_VERSION"); fi
           python ci/upstream.py check "${args[@]}"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: upstream-metadata
-          path: build/upstream.json
       - name: Check summary
         env:
           REASON: ${{ steps.upstream.outputs.reason }}
@@ -93,8 +90,9 @@ jobs:
       - run: python -m pip install -r ci/requirements.txt
       - name: Restore checked upstream metadata
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --name upstream-metadata --dir build
+          METADATA: ${{ needs.check.outputs.metadata }}
+        # A job output, not an artifact: a full artifact quota must never block a release.
+        run: mkdir -p build && printf '%s\n' "$METADATA" > build/upstream.json
       - name: Download original ARM64 package
         env:
           GH_TOKEN: ${{ github.token }}
@@ -134,14 +132,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.check.outputs.tag }}
         run: python ci/publish.py
-      - name: Preserve build results and failure diagnostics
+      - name: Preserve unpublished test build
+        if: needs.check.outputs.publish != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: waze-test-packages-${{ github.run_id }}
+          retention-days: 3
+          path: dist/nightly/
+      - name: Preserve build diagnostics
         if: always()
+        # Published packages are already in the release; only logs and reports are kept here.
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: waze-build-${{ github.run_id }}
           retention-days: 14
           path: |
-            dist/nightly/
+            dist/nightly/*.json
+            dist/nightly/*.txt
             build/upstream.json
             build/nightly.log
             build/nightly/**/*.json

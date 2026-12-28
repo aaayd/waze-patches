@@ -265,9 +265,11 @@ def main():
     run(javac, "-cp", discovery_cp, "-d", work, ROOT / "ci/java/ValidateMoodBinding.java")
     mood_cp = os.pathsep.join([str(work), discovery_cp])
     run(javac, "-cp", discovery_cp, "-d", work, ROOT / "ci/java/ValidateRuntimeBindings.java")
-    for mood_source in [source] + [fixture_source for _, fixture_source, _, _ in fixture_inputs]:
+    for mood_source, unsupported in [(source, [])] + [(fixture_source, fixture.get("unsupported_patches", []))
+                                                      for fixture, fixture_source, _, _ in fixture_inputs]:
         run(java, "-Xmx2g", "-cp", mood_cp, "ValidateMoodBinding", mood_source)
-        run(java, "-Xmx3g", "-cp", mood_cp, "ValidateRuntimeBindings", mood_source)
+        run(java, "-Xmx3g", "-cp", mood_cp, "ValidateRuntimeBindings", mood_source,
+            str("Instrument cluster map icons" not in unsupported).lower())
     unsigned = work / "patched-unsigned.apk"
     report = output / "patch-report.json"
     run(java, "-Xmx4g", "-jar", desktop, "patch", "--unsigned", "--bytecode-mode", "STRIP_SAFE",
