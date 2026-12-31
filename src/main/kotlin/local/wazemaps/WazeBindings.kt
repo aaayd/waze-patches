@@ -671,7 +671,7 @@ private fun BytecodePatchContext.configId(getter: Method): String {
 /** Rebind only the selected extension's reflection literals, including nested callback classes.
  * The source literals are fixture defaults; no target APK is identified by these old names.
  */
-internal fun BytecodePatchContext.bindExtension(extension: String, context: Boolean = false, rows: Boolean = false, config: Method? = null) {
+internal fun BytecodePatchContext.bindExtension(extension: String, context: Boolean = false, rows: Boolean = false, config: Method? = null, queue: Boolean = true) {
     fun api(type: String, name: String, result: String, static: Boolean, vararg parameters: String) {
         val declarations = generateSequence(classDefBy(type)) { owner -> owner.superclass?.let { classDefByOrNull(it) } }
             .map { owner -> owner.methods.filter { it.name == name && it.returnType == result && it.parameters(*parameters) }.toList() }
@@ -680,9 +680,12 @@ internal fun BytecodePatchContext.bindExtension(extension: String, context: Bool
         if (!AccessFlags.PUBLIC.isSet(method.accessFlags) || AccessFlags.STATIC.isSet(method.accessFlags) != static)
             throw PatchException("Runtime API access changed: $type->$name")
     }
-    runtimeAliases(config != null, extension.endsWith("/AndroidAutoSettings;"))
     val native = "Lcom/waze/NativeManager;"
-    api(native, "Post", "Z", true, "Ljava/lang/Runnable;")
+    // An extension that only adds a settings row never posts to Waze's native thread.
+    if (queue) {
+        runtimeAliases(config != null, extension.endsWith("/AndroidAutoSettings;"))
+        api(native, "Post", "Z", true, "Ljava/lang/Runnable;")
+    }
     if (config != null || extension.endsWith("/AndroidAutoSettings;")) {
         api(native, "isAppStarted", "Z", true)
         api(native, "getInstance", native, true)

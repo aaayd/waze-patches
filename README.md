@@ -1,14 +1,14 @@
 # Waze Patches
 
 Google Maps and OLED themes, Google Maps report icons, normal-sized detailed
-report markers, a local badge selector, unlocked driver moods, Android Auto setup and
-report icons on the car's instrument cluster map. Ten separate patches in one Morphe source.
+report markers, a local badge selector, unlocked driver moods, Android Auto setup, and
+report icons and alerts on the car's instrument cluster. Eleven separate patches in one Morphe source.
 
 ## Install with Morphe
 
 1. Install [Morphe](https://morphe.software/) and [add this patch source](https://morphe.software/add-source?github=aaayd/waze-patches&name=Waze%20Patches).
 2. Download the **original ARM64 `.apkm`** from the [latest release](https://github.com/aaayd/waze-patches/releases/latest).
-3. In Morphe, choose Waze and select that file from Downloads. Select the features you want from the ten independent patches listed below.
+3. In Morphe, choose Waze and select that file from Downloads. Select the features you want from the eleven independent patches listed below.
 4. Patch and install Waze, then open it and sign in.
 
 Prefer a ready-made app? Install the **patched ARM64 `.apk`** from the same release.
@@ -38,8 +38,9 @@ Or download the `.mpp` from the latest release and select it through
 - **Patched YouTube Music support:** choose a Morphe or ReVanced YouTube Music in Waze's audio player.
 - **Android Auto police alert distance:** adjust when police/enforcement heads-up alerts appear.
 - **Instrument cluster map icons:** always show speed cameras, police, closures and other reports on the cluster map.
+- **Instrument cluster alerts:** show speed camera, police, hazard and other alerts on the instrument cluster too.
 
-Enable any combination. The ready-made APK includes all ten.
+Enable any combination. The ready-made APK includes all eleven.
 
 ## Themes and icons
 
@@ -84,6 +85,32 @@ route. No extra setup is needed. The main map and the server setting are not cha
 Requires Waze 5.18.5.0 or later. Your car and Android Auto must already show the Waze
 map on the cluster; how it looks there still needs your test.
 
+## Instrument cluster alerts
+
+Waze shows alerts such as speed cameras, police and hazards only on the main Android
+Auto screen. Enable **Instrument cluster alerts** when patching to show the same alert
+on the instrument cluster for as long as it is open on the main screen.
+
+- The cluster copy has the alert's icon, title and text. It has no buttons, because the
+  cluster cannot be touched.
+- While a turn card is showing, the alert appears below it. Otherwise it takes the turn
+  card's place.
+- It disappears when Waze dismisses the alert, when you answer or close it on the main
+  screen, and when it times out.
+
+Android Auto and the car decide which parts of the cluster screen are drawn; only the map
+is guaranteed. If the alert does not appear, open
+**Waze > Settings > Map display > Cluster alerts** and try another placement:
+
+- **Below the turn card** (default): sent as the picture under the turn card.
+- **In place of the turn card:** replaces the turn card while the alert is open.
+- **Android Auto alert:** asks Android Auto to show its own alert on the cluster.
+- **Off.**
+
+The choice applies from the next alert, without restarting. Requires Waze 5.15.5.0 or
+later and a car that shows the Waze map on the cluster. In-car behaviour needs your test;
+automated checks verify the hooks, not what a car draws.
+
 ## Speed camera sound below the limit
 
 Enable **Speed camera sound below speed limit** when patching. No extra setup
@@ -125,9 +152,10 @@ playback control needs your test on a phone.
 
 The current [pinned compatibility matrix](ci/compatibility_fixtures.json) covers
 **4.100.1.0, 5.15.5.0, 5.18.5.0, 5.21.0.0, 5.24.0.2, 5.24.5.0, 5.26.0.0,
-5.28.5.0 and 5.28.90.901**, ARM64. All ten patches are build-tested except
+5.28.5.0 and 5.28.90.901**, ARM64. All eleven patches are build-tested except
 **Detailed report icons at normal sizes** and **Instrument cluster map icons** on
-4.100.1.0 and 5.15.5.0, whose older renderer and cluster map are unsupported.
+4.100.1.0 and 5.15.5.0, whose older renderer and cluster map are unsupported, and
+**Instrument cluster alerts** on 4.100.1.0, which has no cluster screen.
 
 Every push and pull request tests runtime discovery across these versions,
 including deliberately renamed methods, fields and base classes. Weekly builds

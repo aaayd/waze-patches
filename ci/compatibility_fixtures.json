@@ -7,7 +7,8 @@
     "variant_url": "https://www.apkmirror.com/apk/waze/waze-gps-maps-traffic-alerts-live-navigation/waze-gps-maps-traffic-alerts-live-navigation-4-100-1-0-release/waze-navigation-live-traffic-4-100-1-0-android-apk-download/",
     "unsupported_patches": [
       "Detailed report icons at normal sizes",
-      "Instrument cluster map icons"
+      "Instrument cluster map icons",
+      "Instrument cluster alerts"
     ],
     "url": "https://github.com/aaayd/waze-patches/releases/download/ci-compatibility-fixtures-v1/waze-4.100.1.0-original-arm64.apk"
   },
