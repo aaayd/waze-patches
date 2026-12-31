@@ -15,15 +15,15 @@ Only a higher upstream versionCode with no version-number downgrade triggers a
 build and release. The same or an older Waze build stops before downloading the
 app or setting up the Android build toolchain.
 Otherwise it downloads the newest uploaded release's ARM64 package, verifies
-Waze's original signing certificate on every split, and attempts all ten patches.
+Waze's original signing certificate on every split, and attempts all eleven patches.
 
 A successful release contains:
 
 - The **untouched original** `.apkm` split package (or `.apk` if upstream supplies one).
   After an APKPure fallback it is an `.apkm` holding the same Google Play splits,
   byte for byte, repackaged from APKPure's XAPK. It has fewer screen-density splits.
-- A signed **pre-patched ARM64 APK** with all ten patches.
-- An updated **`.mpp` Morphe bundle** with ten separate options targeting that version.
+- A signed **pre-patched ARM64 APK** with all eleven patches.
+- An updated **`.mpp` Morphe bundle** with eleven separate options targeting that version.
 - Patch results, build metadata and SHA-256 checksums.
 
 Original split packages need a split-package installer or Morphe. The patched
@@ -37,7 +37,7 @@ A new version is an **attempted port**, not guaranteed compatibility. The native
 icon-sizing builder discovers renderer functions, report groups and call sites; bytecode
 and theme patches also validate their targets. If Waze changes these, the job
 fails, retains diagnostics for 14 days and publishes nothing. It retries on the
-next night until fixed. It never silently ships a subset of the ten patches.
+next night until fixed. It never silently ships a subset of the eleven patches.
 CI validates patching, bundle choices, signatures, package metadata and alignment;
 it does not perform a phone/emulator runtime test.
 
@@ -53,7 +53,7 @@ therefore repaired on the next run.
 
 The build compiles against Morphe Desktop 1.18.0, but Morphe Manager ships newer patchers
 whose libraries rename functions. Every build, quick ones included, therefore also applies
-all ten patches with each release in `PHONE_PATCHERS` (`ci/build.py`) and validates the APK.
+all eleven patches with each release in `PHONE_PATCHERS` (`ci/build.py`) and validates the APK.
 When Morphe Manager moves to a newer patcher, add a Morphe Desktop release that contains it.
 
 ## Testing patch updates
@@ -80,7 +80,7 @@ public Morphe source. The publishing step rechecks the gate before any upload.
 
 For an installable test APK, run the workflow with `quick=true`. It rebuilds the
 newest published Waze from the original stored in that release (no APKMirror),
-applies all ten patches, validates that APK, and signs it with the release key,
+applies all eleven patches, validates that APK, and signs it with the release key,
 so it installs over an existing release build. It skips the older pinned versions,
 single-patch APKs and obfuscation tests, so it takes minutes instead of about
 half an hour. Download the APK from the run's
@@ -165,7 +165,7 @@ fixture assets unchanged; new fixtures must have a hosted URL and pinned SHA-256
 Downloads use a temporary file, verify its hash before caching it, and retry
 transient transport errors up to three times. Package identity and original Waze
 signatures are still verified before patching. Their native profiles are generated before packaging
-the bundle. Full-support fixtures rebuild all ten patches without forcing
+the bundle. Full-support fixtures rebuild all eleven patches without forcing
 compatibility. The January fixture separately requires eight successful patches,
 and rejection of its unsupported inlined native layout and cluster map. Only that diagnostic
 build bypasses the version list, after original signatures and hashes are checked;
@@ -192,7 +192,7 @@ between runs to check that the selector does not cache old IDs. Native queue and
 login APIs used by reflection are checked before injecting the extensions.
 
 The release build also rewrites the pinned 5.24.5.0 fixture with nine renamed
-classes and at least thirty-one renamed methods, then applies all ten patches and inspects
+classes and at least thirty-one renamed methods, then applies all eleven patches and inspects
 the resulting hooks and runtime bindings. A second fixture adds a competing
 resource hook and must be rejected. Only these synthetic fixtures bypass the
 original certificate check. They are never published or installed. These tests
@@ -220,6 +220,16 @@ The cluster map builder is found through the server flag's reader and the two al
 option classes, which are identified by their `toString` labels. The route-only
 argument is proven from the field that follows each label, so a parameter reorder
 is rejected instead of changing another option.
+
+Cluster alerts hook the Android for Cars App Library that Waze ships, whose public names
+are part of its contract with Android Auto: `AppManager.showAlert` and `dismissAlert`, the
+callback the car uses to report a closed or timed-out alert, and the template every screen
+returns. Only the cluster screen is specific to Waze; it is found by the `ClusterMapScreen`
+label passed to its super constructor, and the hook is placed after that call with the
+register that holds the new screen. The extension is compiled against declarations in
+`cluster-alert-extension/stubs`, which are never packaged. At patch time every car library
+method and type the extension links against is checked in the target APK, so a version
+that drops one fails the patch instead of crashing in the car.
 
 The fast matrix exercises these production matchers on every pinned version,
 including both the 2023 handler layout and the current native-looper layout.
@@ -250,14 +260,14 @@ Older scripts may require ignored local analysis fixtures and Android tools;
 This is an independent custom-patch project. Waze, Google Maps and Morphe are
 third-party products; their names are used to describe compatibility.
 
-The release build verifies all 1024 patch-selection dependency combinations, tests
-settings row composition in all 65 subsets/orders using JVM view fixtures, and
+The release build verifies all 2048 patch-selection dependency combinations, tests
+settings row composition in all 326 subsets/orders using JVM view fixtures, and
 patches the original package with themes alone, icons alone, Android Auto alone, alert distance alone, camera sound alone,
-YouTube Music alone, cluster icons alone and all ten options. APK checks confirm that unchecked features add no classes,
+YouTube Music alone, cluster icons alone, cluster alerts alone and all eleven options. APK checks confirm that unchecked features add no classes,
 assets, settings hooks or companion components. These checks do not replace a
 physical-device runtime test.
 
-All ten options share a hidden version refresh so changing the selection can
+All eleven options share a hidden version refresh so changing the selection can
 update a previous patched installation and refresh Waze's extracted skins.
 It does not enable any unchecked feature.
 
@@ -265,6 +275,17 @@ The alert-distance extension is also exercised against controlled JVM config
 API fixtures, including read-back mismatch and rollback. APK validation checks
 the getter, native-startup, config-refresh and settings hooks. These checks do
 not prove when a real car will display a report.
+
+The cluster-alert settings row is exercised with the other rows in every order. APK
+validation checks that the screen hook follows the super constructor with the new screen,
+that the template hook replaces the template the screen returned, and that the alert and
+car callback hooks sit at the entry of their library methods. The extension itself runs
+against car library fixtures that carry the same hooks: placement below or in place of the
+turn card, a copy without buttons, text updates, dismissal by Waze, a close reported from
+the main screen, the timeout backstop, a cluster session that starts mid-alert and the
+off setting. Whether a car draws the alert on its cluster is not exercised by CI.
+The forced January build merges the extension before the patch rejects that version;
+its validation then requires that no hook or settings row reaches those classes.
 
 The camera-sound extension has its own JVM native API fixtures for startup,
 config refresh, failed writes, read-back mismatch and unrelated settings.

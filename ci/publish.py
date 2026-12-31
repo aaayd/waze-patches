@@ -36,14 +36,15 @@ def main():
     notes.write_text(f"""Waze {info['version']} ({info['version_code']}), ARM64.
 
 Assets: {package} {info['extension']} package, signed pre-patched APK,
-and Morphe bundle {info['bundle_version']} with ten independent options:
+and Morphe bundle {info['bundle_version']} with eleven independent options:
 selectable themes, selectable report icon packs, detailed report icon sizing,
 local rank badge selector, driver moods, Android Auto setup, adjustable police alert distance,
-speed camera sound below the speed limit, patched YouTube Music support, and report icons on the instrument cluster map.
+speed camera sound below the speed limit, patched YouTube Music support, report icons on the instrument cluster map,
+and main-screen alerts on the instrument cluster.
 
 {info.get('changes', '')}
 
-All ten patches applied; bundle structure, signing, version metadata and
+All eleven patches applied; bundle structure, signing, version metadata and
 16 KiB ZIP alignment were checked. Automated builds are not device-runtime tested.
 Inspect build-info.json, patch-report.json and SHA256SUMS.txt for the exact inputs.
 

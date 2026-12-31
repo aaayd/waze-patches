@@ -18,7 +18,8 @@ foreach ($extension in @(
     @{ Source = 'icon-extension'; Dex = 'icon-pack.dex' },
     @{ Source = 'alert-extension'; Dex = 'alert-distance.dex' },
     @{ Source = 'camera-extension'; Dex = 'camera-sound.dex' },
-    @{ Source = 'music-extension'; Dex = 'youtube-music.dex' }
+    @{ Source = 'music-extension'; Dex = 'youtube-music.dex' },
+    @{ Source = 'cluster-alert-extension'; Dex = 'cluster-alerts.dex' }
 )) {
     $extensionDir = Join-Path $extensionBuildRoot $extension.Source
     $classes = Join-Path $extensionDir 'classes'
@@ -26,7 +27,10 @@ foreach ($extension in @(
     $archive = Join-Path $extensionDir 'extension.jar'
     New-Item -ItemType Directory -Force $classes,$dex | Out-Null
     $sources = @(Get-ChildItem -LiteralPath (Join-Path $extension.Source 'src') -Filter '*.java' -Recurse | ForEach-Object { $_.FullName })
-    & "$Jdk\bin\javac.exe" --release 11 -cp $androidJar -d $classes @sources
+    # Compile-only declarations of APIs Waze already ships are read as sources and never packaged.
+    $stubs = Join-Path $extension.Source 'stubs'
+    $declared = if (Test-Path $stubs) { @('-sourcepath', $stubs, '-implicit:none') } else { @() }
+    & "$Jdk\bin\javac.exe" --release 11 -cp $androidJar @declared -d $classes @sources
     if ($LASTEXITCODE) { throw "Extension compilation failed: $($extension.Source)" }
     & "$Jdk\bin\jar.exe" cf $archive -C $classes .
     if ($LASTEXITCODE) { throw 'Extension archive failed.' }

@@ -92,7 +92,7 @@ tasks.register<Jar>("themesJar") {
     archiveBaseName.set("waze-theme-selector")
     archiveVersion.set(bundleVersion)
     manifest.attributes("Name" to "Waze Theme Selector", "Version" to bundleVersion.get(),
-        "Description" to "Independent themes, icons, sizing, badges, moods, Android Auto setup, alert distance, camera sound, patched YouTube Music and cluster map icons",
+        "Description" to "Independent themes, icons, sizing, badges, moods, Android Auto setup, alert distance, camera sound, patched YouTube Music, cluster map icons and cluster alerts",
         "Author" to "Local custom patches", "License" to "GPL-3.0", "Patcher-Version" to "1.15.0")
 }
 

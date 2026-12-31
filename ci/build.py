@@ -1,4 +1,4 @@
-"""Portable, fail-closed ten-patch release builder. Requires JDK 21 + Android SDK 36."""
+"""Portable, fail-closed eleven-patch release builder. Requires JDK 21 + Android SDK 36."""
 import argparse
 import hashlib
 import json
@@ -28,7 +28,7 @@ COMPANION_HASH = "e5d442454418efd4ff438b3ed3f6bfa5a3aee78f52616625cb25ce0ec8855b
 WAZE_CERT = "03637f6c5d8f604e6fdb79a6ffbfa578de4e318f8da22fc6106665247f8807d7"
 OPTIONS = {"Selectable map themes", "Detailed report icons at normal sizes",
            "Rank badge selector", "Unlock driver moods", "Android Auto setup", "Selectable report icon packs", "Android Auto police alert distance", "Speed camera sound below speed limit",
-           "Patched YouTube Music support", "Instrument cluster map icons"}
+           "Patched YouTube Music support", "Instrument cluster map icons", "Instrument cluster alerts"}
 
 
 def sha(path):
@@ -156,9 +156,9 @@ def check_phone_patchers(java, bundle, source, work, validate):
         result = json.loads(report.read_text())
         if (not result.get("success") or result.get("failedPatches")
                 or set(result.get("appliedPatches", [])) != OPTIONS):  # plain names since Morphe 2
-            raise ValueError(f"All ten patches must succeed with Morphe Desktop {version}")
+            raise ValueError(f"All eleven patches must succeed with Morphe Desktop {version}")
         validate(output)
-        print(f"PASS all ten patches with Morphe Desktop {version}", flush=True)
+        print(f"PASS all eleven patches with Morphe Desktop {version}", flush=True)
 
 
 def main():
@@ -223,13 +223,18 @@ def main():
     if sha(companion) != COMPANION_HASH:
         raise ValueError("Unexpected companion installer")
     extensions = {}
-    for folder, dex_name in [("theme-extension", "theme-selector.dex"), ("badge-extension", "badge-selector.dex"), ("aa-extension", "aa-installer.dex"), ("icon-extension", "icon-pack.dex"), ("alert-extension", "alert-distance.dex"), ("camera-extension", "camera-sound.dex"), ("music-extension", "youtube-music.dex")]:
+    for folder, dex_name in [("theme-extension", "theme-selector.dex"), ("badge-extension", "badge-selector.dex"), ("aa-extension", "aa-installer.dex"), ("icon-extension", "icon-pack.dex"), ("alert-extension", "alert-distance.dex"), ("camera-extension", "camera-sound.dex"), ("music-extension", "youtube-music.dex"), ("cluster-alert-extension", "cluster-alerts.dex")]:
         classes = work / folder / "classes"
         dex = work / folder / "dex"
         classes.mkdir(parents=True)
         dex.mkdir()
         sources = sorted((ROOT / folder / "src").rglob("*.java"))
-        run(javac, "--release", "11", "-cp", android, "-d", classes, *sources)
+        # Compile-only declarations of APIs the app already ships; they must never reach the extension.
+        stubs = ROOT / folder / "stubs"
+        declared = ["-sourcepath", stubs, "-implicit:none"] if stubs.is_dir() else []
+        run(javac, "--release", "11", "-cp", android, *declared, "-d", classes, *sources)
+        if any(path.relative_to(classes).parts[0] != "local" for path in classes.rglob("*.class")):
+            raise ValueError(f"Extension {folder} packages classes outside its own namespace")
         archive = work / (folder + ".jar")
         run(jar, "cf", archive, "-C", classes, ".")
         run(d8, "--release", "--min-api", "29", "--lib", android, "--output", dex, archive)
@@ -238,14 +243,16 @@ def main():
     settings_classes = work / "settings-tests"
     settings_classes.mkdir()
     settings_cp = os.pathsep.join([str(android)] + [str(work / (name + ".jar"))
-        for name in ["theme-extension", "icon-extension", "aa-extension", "alert-extension", "camera-extension", "badge-extension", "music-extension"]])
-    run(javac, "-cp", settings_cp, "-d", settings_classes, *sorted((ROOT / "ci/settings-fixtures").rglob("*.java")), *sorted((ROOT / "ci/alert-fixtures").rglob("*.java")), *sorted((ROOT / "ci/music-fixtures").rglob("*.java")))
+        for name in ["theme-extension", "icon-extension", "aa-extension", "alert-extension", "camera-extension", "badge-extension", "music-extension", "cluster-alert-extension"]])
+    run(javac, "-cp", settings_cp, "-d", settings_classes, *sorted((ROOT / "ci/settings-fixtures").rglob("*.java")), *sorted((ROOT / "ci/alert-fixtures").rglob("*.java")), *sorted((ROOT / "ci/music-fixtures").rglob("*.java")),
+        *sorted((ROOT / "ci/cluster-fixtures").rglob("*.java")))
     run(java, "-cp", os.pathsep.join([str(settings_classes), settings_cp]), "ValidateSettingsRows")
     run(java, "-cp", os.pathsep.join([str(settings_classes), settings_cp]), "ValidateBadgeResources")
     run(java, "-cp", os.pathsep.join([str(settings_classes), settings_cp]), "ValidateIconFallback")
     run(java, "-cp", os.pathsep.join([str(settings_classes), settings_cp]), "local.wazemaps.alerts.ValidateAlertDistance")
     run(java, "-cp", os.pathsep.join([str(settings_classes), settings_cp]), "local.wazemaps.alerts.ValidateCameraSound")
     run(java, "-cp", os.pathsep.join([str(settings_classes), settings_cp]), "local.wazemaps.music.ValidateYouTubeMusic")
+    run(java, "-cp", os.pathsep.join([str(settings_classes), settings_cp]), "local.wazemaps.cluster.ValidateClusterAlerts")
     fixture_inputs = []
     for fixture in [] if args.quick else json.loads((ROOT / "ci/compatibility_fixtures.json").read_text()):
         if fixture["version"] == version:
@@ -297,7 +304,8 @@ def main():
                                                       for fixture, fixture_source, _, _ in fixture_inputs]:
         run(java, "-Xmx2g", "-cp", mood_cp, "ValidateMoodBinding", mood_source)
         run(java, "-Xmx3g", "-cp", mood_cp, "ValidateRuntimeBindings", mood_source,
-            str("Instrument cluster map icons" not in unsupported).lower())
+            str("Instrument cluster map icons" not in unsupported).lower(),
+            str("Instrument cluster alerts" not in unsupported).lower())
     unsigned = work / "patched-unsigned.apk"
     report = output / "patch-report.json"
     run(java, "-Xmx4g", "-jar", desktop, "patch", "--unsigned", "--bytecode-mode", "STRIP_SAFE",
@@ -305,28 +313,31 @@ def main():
     result = json.loads(report.read_text())
     if (result.get("failedPatches") or {x["name"] for x in result.get("appliedPatches", [])} != OPTIONS
             or not result.get("patchingSteps") or any(not x["success"] for x in result["patchingSteps"])):
-        raise ValueError("All ten patches must succeed before publishing")
+        raise ValueError("All eleven patches must succeed before publishing")
     run(java, "-Xmx2g", "-cp", mood_cp, "ValidateMoodBinding", unsigned, "--patched")
     run(javac, "-cp", desktop, "-d", work, ROOT / "ci/java/ValidatePatchSelection.java")
     validation_cp = os.pathsep.join([str(work), str(desktop)])
-    run(java, "-cp", validation_cp, "ValidatePatchSelection", unsigned, "true", "true", "true", "true", "true", "true", "true", metadata["version_code"])
+    run(java, "-cp", validation_cp, "ValidatePatchSelection", unsigned, *["true"] * 8, metadata["version_code"])
     check_phone_patchers(java, bundle, source, work, lambda apk: run(
-        java, "-cp", validation_cp, "ValidatePatchSelection", apk, *["true"] * 7, metadata["version_code"]))
+        java, "-cp", validation_cp, "ValidatePatchSelection", apk, *["true"] * 8, metadata["version_code"]))
     if not args.quick:
         run(os.sys.executable, ROOT / "ci/icon_compatibility_regression.py", "--input", source, "--bundle", bundle,
             "--desktop", desktop, "--java", java, "--work", work / "icon-compatibility")
-        for name, theme, icons, auto, alerts, camera, music, cluster, filename in [
-                ("Selectable map themes", "true", "false", "false", "false", "false", "false", "false", "themes-only"),
-                ("Selectable report icon packs", "false", "true", "false", "false", "false", "false", "false", "icons-only"),
-                ("Android Auto setup", "false", "false", "true", "false", "false", "false", "false", "aa-only"),
-                ("Android Auto police alert distance", "false", "false", "false", "true", "false", "false", "false", "alerts-only"),
-                ("Speed camera sound below speed limit", "false", "false", "false", "false", "true", "false", "false", "camera-only"),
-                ("Patched YouTube Music support", "false", "false", "false", "false", "false", "true", "false", "music-only"),
-                ("Instrument cluster map icons", "false", "false", "false", "false", "false", "false", "true", "cluster-only")]:
+        # One APK per feature: only the flag at the feature's position is set.
+        for position, (name, filename) in enumerate([
+                ("Selectable map themes", "themes-only"),
+                ("Selectable report icon packs", "icons-only"),
+                ("Android Auto setup", "aa-only"),
+                ("Android Auto police alert distance", "alerts-only"),
+                ("Speed camera sound below speed limit", "camera-only"),
+                ("Patched YouTube Music support", "music-only"),
+                ("Instrument cluster map icons", "cluster-only"),
+                ("Instrument cluster alerts", "cluster-alerts-only")]):
+            selection = [str(index == position).lower() for index in range(8)]
             subset = work / (filename + ".apk")
             run(java, "-Xmx4g", "-jar", desktop, "patch", "--unsigned", "--bytecode-mode", "STRIP_SAFE",
                 "--striplibs", "arm64-v8a", "--exclusive", "-e", name, "-p", bundle, "-o", subset, source)
-            run(java, "-cp", validation_cp, "ValidatePatchSelection", subset, theme, icons, auto, alerts, camera, music, cluster, metadata["version_code"])
+            run(java, "-cp", validation_cp, "ValidatePatchSelection", subset, *selection, metadata["version_code"])
     verify_patched_apk(unsigned, native_report)
     verified_versions = [version]
     for fixture, fixture_source, fixture_work, fixture_report in fixture_inputs:
@@ -344,7 +355,8 @@ def main():
             raise ValueError("Compatibility regression failed for " + fixture["version"])
         if not applied.get("patchingSteps") or any(not step["success"] for step in applied["patchingSteps"]):
             raise ValueError("Compatibility APK reconstruction failed")
-        run(java, "-cp", validation_cp, "ValidatePatchSelection", fixture_apk, "true", "true", "true", "true", "true", "true", str("Instrument cluster map icons" not in unsupported).lower(), fixture["version_code"])
+        run(java, "-cp", validation_cp, "ValidatePatchSelection", fixture_apk, *["true"] * 6, str("Instrument cluster map icons" not in unsupported).lower(),
+            "unsupported" if "Instrument cluster alerts" in unsupported else "true", fixture["version_code"])
         run(java, "-Xmx2g", "-cp", mood_cp, "ValidateMoodBinding", fixture_apk, "--patched")
         if fixture_report:
             verify_patched_apk(fixture_apk, fixture_report)
@@ -369,8 +381,8 @@ def main():
                 run(*command, synthetic)
                 applied = json.loads(synthetic_report.read_text())
                 if applied.get("failedPatches") or {x["name"] for x in applied.get("appliedPatches", [])} != OPTIONS:
-                    raise ValueError("Renamed fixture did not apply all ten patches")
-                run(java, "-cp", validation_cp, "ValidatePatchSelection", synthetic_apk, "true", "true", "true", "true", "true", "true", "true", 1030732)
+                    raise ValueError("Renamed fixture did not apply all eleven patches")
+                run(java, "-cp", validation_cp, "ValidatePatchSelection", synthetic_apk, *["true"] * 8, 1030732)
                 run(java, "-Xmx2g", "-cp", mood_cp, "ValidateMoodBinding", synthetic_apk, "--patched")
             else:
                 result = subprocess.run([str(x) for x in command + ["--exclusive", "-e", "Selectable map themes", synthetic]],
@@ -403,7 +415,7 @@ def main():
     metadata.update(bundle_version=bundle_version, patched=identity, changes=RELEASE_NOTES, compatible_versions=verified_versions,
                     source_commit=run("git", "rev-parse", "HEAD", capture=True).strip(),
                     quick=args.quick,
-                    validation="Quick build: target version only; compatibility matrix, single-patch APKs and obfuscation tests skipped." if args.quick else "Semantic bytecode and native resource discovery, direct context bridges, data-flow and palette fixtures, full runtime method/base-class/field renaming and behavioral rejection tests across every pinned version, synthetic whole-APK obfuscation, native queue acceptance/rejection and runtime API bridges, ambiguity rejection, native ELF and branch validation, 2023/January eight-patch and April/July/full pinned regressions, missing/mismatched icon fallbacks and schema rejection, all 1024 option combinations, independent feature APKs, signatures, package metadata, 16 KiB ZIP alignment. No device runtime test in CI.")
+                    validation="Quick build: target version only; compatibility matrix, single-patch APKs and obfuscation tests skipped." if args.quick else "Semantic bytecode and native resource discovery, direct context bridges, data-flow and palette fixtures, full runtime method/base-class/field renaming and behavioral rejection tests across every pinned version, synthetic whole-APK obfuscation, native queue acceptance/rejection and runtime API bridges, ambiguity rejection, native ELF and branch validation, 2023/January eight-patch and April/July/full pinned regressions, missing/mismatched icon fallbacks and schema rejection, all 2048 option combinations, independent feature APKs, signatures, package metadata, 16 KiB ZIP alignment. No device runtime test in CI.")
     (output / "build-info.json").write_text(json.dumps(metadata, indent=2) + "\n")
     (output / "SHA256SUMS.txt").write_text("".join(f"{sha(p)}  {p.name}\n" for p in sorted(output.iterdir()) if p.is_file()))
     print(f"Release ready: {output}")

@@ -357,11 +357,57 @@ public class ValidatePatchSelection {
         require(options == 2 && flags == 2, "Cluster icon hooks: options=" + options + ", flags=" + flags);
     }
 
+    /** Cluster alert cards: the screen, template, alert and car callback hooks, each at its proven position. */
+    static void cardHooks(Map<String, ClassDef> classes, boolean cards, boolean rejected) {
+        String type = "Llocal/wazemaps/cluster/ClusterAlerts;", settings = "Llocal/wazemaps/cluster/ClusterAlertSettings;";
+        String screen = "Landroidx/car/app/Screen;", manager = "Landroidx/car/app/AppManager;";
+        // A forced build of an unsupported version merges the extension before the patch rejects it; it must stay unreachable.
+        require(rejected || (classes.containsKey(type) == cards && classes.containsKey(settings) == cards), "Cluster alert extension selection mismatch");
+        Map<String, Integer> hooks = new HashMap<>();
+        for (var method : methods(classes)) {
+            var code = instructions(method);
+            for (int i = 0; i < code.size(); i++) for (String name : List.of("attach", "template", "shown", "dismissed", "closed")) {
+                if (!calls(code.get(i), type, name)) continue;
+                hooks.merge(name, 1, Integer::sum);
+                String owner = method.getDefiningClass();
+                int self = method.getImplementation().getRegisterCount() - method.getParameterTypes().size() - 1;
+                switch (name) {
+                    case "attach" -> require(method.getName().equals("<init>") && strings(method).contains("ClusterMapScreen") && i > 0 &&
+                        calls(code.get(i - 1), classes.get(owner).getSuperclass(), "<init>") &&
+                        ((RegisterRangeInstruction) code.get(i)).getStartRegister() == (code.get(i - 1) instanceof RegisterRangeInstruction range
+                            ? range.getStartRegister() : ((FiveRegisterInstruction) code.get(i - 1)).getRegisterC()),
+                        "Cluster screen hook does not follow its super constructor with the new screen");
+                    case "template" -> {
+                        require(owner.equals(screen) && method.getReturnType().equals("Landroidx/car/app/model/TemplateWrapper;") && i >= 2 &&
+                            calls(code.get(i - 2), screen, "onGetTemplate") && code.get(i - 1).getOpcode() == Opcode.MOVE_RESULT_OBJECT &&
+                            code.get(i + 1).getOpcode() == Opcode.MOVE_RESULT_OBJECT, "Cluster template hook is not on the screen's template");
+                        var call = (FiveRegisterInstruction) code.get(i);
+                        int template = ((OneRegisterInstruction) code.get(i - 1)).getRegisterA();
+                        require(call.getRegisterCount() == 2 && call.getRegisterC() == self && call.getRegisterD() == template &&
+                            ((OneRegisterInstruction) code.get(i + 1)).getRegisterA() == template, "Cluster template hook changed the screen or template register");
+                    }
+                    default -> {
+                        boolean alert = name.equals("shown") ? owner.equals(manager) && method.getName().equals("showAlert")
+                            : name.equals("dismissed") ? owner.equals(manager) && method.getName().equals("dismissAlert")
+                            : owner.equals("Landroidx/car/app/model/AlertCallbackDelegateImpl$AlertCallbackStub;") &&
+                                Set.of("onAlertCancelled", "onAlertDismissed").contains(method.getName());
+                        var range = (RegisterRangeInstruction) code.get(i);
+                        require(alert && i == 0 && range.getStartRegister() == self && range.getRegisterCount() == (name.equals("closed") ? 1 : 2),
+                            "Cluster alert hook is not at the entry of its car library call: " + method);
+                    }
+                }
+            }
+        }
+        require(hooks.equals(cards ? Map.of("attach", 1, "template", 1, "shown", 1, "dismissed", 1, "closed", 2) : Map.of()),
+            "Cluster alert hook selection mismatch: " + hooks);
+    }
+
     public static void main(String[] args) throws Exception {
         File apk = new File(args[0]);
         boolean themes = Boolean.parseBoolean(args[1]), icons = Boolean.parseBoolean(args[2]), auto = Boolean.parseBoolean(args[3]), alerts = Boolean.parseBoolean(args[4]);
-        boolean camera = Boolean.parseBoolean(args[5]), music = Boolean.parseBoolean(args[6]), cluster = Boolean.parseBoolean(args[7]);
-        int originalCode = Integer.parseInt(args[8]);
+        boolean camera = Boolean.parseBoolean(args[5]), music = Boolean.parseBoolean(args[6]), cluster = Boolean.parseBoolean(args[7]), cards = Boolean.parseBoolean(args[8]);
+        boolean cardsRejected = args[8].equals("unsupported");
+        int originalCode = Integer.parseInt(args[9]);
         String prefix = "Llocal/wazemaps/themes/";
         Map<String, ClassDef> classes = new HashMap<>();
         var dex = DexFileFactory.loadDexContainer(apk, Opcodes.getDefault());
@@ -431,15 +477,16 @@ public class ValidatePatchSelection {
         }
         var render = only(methods(classes).stream().filter(m -> m.getReturnType().equals("Landroid/view/View;") &&
             m.getParameterTypes().size() == 1 && strings(m).contains("page") && delegatesToAbstract(m, classes)).toList(), "settings renderer");
-        int exits = 0, themeRows = 0, iconRows = 0, autoRows = 0, alertRows = 0;
+        int exits = 0, themeRows = 0, iconRows = 0, autoRows = 0, alertRows = 0, cardRows = 0;
         for (var instruction : render.getImplementation().getInstructions()) {
             if (instruction.getOpcode() == Opcode.RETURN_OBJECT) exits++;
             if (calls(instruction, prefix + "ThemeSelector;", "decorate")) themeRows++;
             if (calls(instruction, prefix + "IconPack;", "decorate")) iconRows++;
             if (calls(instruction, prefix + "AndroidAutoSettings;", "decorate")) autoRows++;
             if (calls(instruction, "Llocal/wazemaps/alerts/AlertDistance;", "decorate")) alertRows++;
+            if (calls(instruction, "Llocal/wazemaps/cluster/ClusterAlertSettings;", "decorate")) cardRows++;
         }
-        require(exits > 0 && themeRows == (themes ? exits : 0) && iconRows == (icons ? exits : 0) && autoRows == (auto ? exits : 0) && alertRows == (alerts ? exits : 0), "Settings hook selection mismatch");
+        require(exits > 0 && themeRows == (themes ? exits : 0) && iconRows == (icons ? exits : 0) && autoRows == (auto ? exits : 0) && alertRows == (alerts ? exits : 0) && cardRows == (cards ? exits : 0), "Settings hook selection mismatch");
         String alertType = "Llocal/wazemaps/alerts/AlertDistance;";
         require(classes.containsKey(alertType) == alerts, "Alert extension selection mismatch");
         for (String[] feature : new String[][] {
@@ -498,11 +545,13 @@ public class ValidatePatchSelection {
         }
         musicHooks(classes, music);
         clusterHooks(classes, cluster);
+        cardHooks(classes, cards, cardsRejected);
         if (themes || icons || alerts || camera || auto) runtimeBindings(classes, alerts || camera || auto, alerts || camera, auto);
         if (themes) bindings(classes, prefix + "ThemeSelector;", true, true);
         if (icons) bindings(classes, prefix + "IconPack;", true, true);
         if (alerts) bindings(classes, alertType, true, true);
         if (auto) bindings(classes, prefix + "AndroidAutoSettings;", false, true);
+        if (cards) bindings(classes, "Llocal/wazemaps/cluster/ClusterAlertSettings;", false, true);
         try (var zip = new ZipFile(apk)) {
             var asset = zip.getEntry("assets/morphe/installer/waze-aa-installer.apk");
             require((asset != null) == auto, "Installer asset selection mismatch");
@@ -537,6 +586,6 @@ public class ValidatePatchSelection {
             var query = named(manifest.getManifestElement().getElement("queries"), "package", "local.waze.aainstaller");
             require((query != null) == auto, "Companion query selection mismatch");
         }
-        System.out.println("PASS actual APK: themes=" + themes + ", icons=" + icons + ", Android Auto=" + auto + ", alerts=" + alerts + ", camera sound=" + camera + ", YouTube Music=" + music + ", cluster icons=" + cluster + "; isolated classes, assets, permissions, components, startup and settings hooks");
+        System.out.println("PASS actual APK: themes=" + themes + ", icons=" + icons + ", Android Auto=" + auto + ", alerts=" + alerts + ", camera sound=" + camera + ", YouTube Music=" + music + ", cluster icons=" + cluster + ", cluster alerts=" + cards + "; isolated classes, assets, permissions, components, startup and settings hooks");
     }
 }

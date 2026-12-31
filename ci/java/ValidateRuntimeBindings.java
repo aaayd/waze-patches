@@ -10,6 +10,7 @@ import com.android.tools.smali.dexlib2.immutable.*;
 import com.android.tools.smali.dexlib2.immutable.reference.*;
 import com.android.tools.smali.dexlib2.immutable.instruction.*;
 import com.android.tools.smali.dexlib2.rewriter.*;
+import local.wazemaps.ClusterAlertCardsPatchKt;
 import local.wazemaps.ClusterAlertsPatchKt;
 import local.wazemaps.WazeBindingsKt;
 import java.io.*;
@@ -279,6 +280,30 @@ public class ValidateRuntimeBindings {
         rejected(() -> ClusterAlertsPatchKt.clusterAlertsMatch(replace(classes, target, swapped, false).values()), "reordered cluster alert arguments");
         System.out.println("PASS cluster alerts: " + builder + "; ambiguity/missing/unguarded/reordered guards");
     }
+    /** Cluster alert cards on real DEX: Waze's cluster screen plus the car library's template and alert calls. */
+    static void clusterAlertCards(Map<String, ClassDef> classes, boolean supported) {
+        if (!supported) {
+            rejected(() -> ClusterAlertCardsPatchKt.clusterAlertCardsMatch(classes.values()), "cluster alert cards on a version without the cluster screen");
+            System.out.println("PASS cluster alert cards: unsupported version rejected");
+            return;
+        }
+        var match = ClusterAlertCardsPatchKt.clusterAlertCardsMatch(classes.values());
+        var constructor = match.getScreen().getConstructor();
+        var wrapper = match.getTemplate().getMethod();
+        require(match.getClosed().size() == 2, "Both car callbacks must be hooked");
+        rejected(() -> ClusterAlertCardsPatchKt.clusterAlertCardsMatch(replace(classes, constructor, null, false).values()), "missing cluster screen");
+        rejected(() -> ClusterAlertCardsPatchKt.clusterAlertCardsMatch(replace(classes, wrapper, duplicate(wrapper), true).values()), "ambiguous template request");
+        rejected(() -> ClusterAlertCardsPatchKt.clusterAlertCardsMatch(replace(classes, match.getShow(), null, false).values()), "missing alert call");
+        rejected(() -> ClusterAlertCardsPatchKt.clusterAlertCardsMatch(replace(classes, match.getClosed().get(0), null, false).values()), "missing car callback");
+        // A super call that no longer receives the new screen must not be hooked.
+        int width = 0;
+        for (var type : constructor.getParameterTypes()) width += Set.of("J", "D").contains(type.toString()) ? 2 : 1;
+        var overwritten = new MutableMethod(constructor);
+        overwritten.getImplementation().addInstruction(0, new BuilderInstruction21s(Opcode.CONST_16,
+            constructor.getImplementation().getRegisterCount() - width - 1, 0));
+        rejected(() -> ClusterAlertCardsPatchKt.clusterAlertCardsMatch(replace(classes, constructor, overwritten, false).values()), "overwritten cluster screen");
+        System.out.println("PASS cluster alert cards: " + constructor + "; missing/ambiguous/overwritten guards");
+    }
     public static void main(String[] args) throws Exception {
         controlFlow();
         var classes = read(Files.readAllBytes(Path.of(args[0])));
@@ -286,6 +311,7 @@ public class ValidateRuntimeBindings {
         negativeCases(classes, selected);
         renamed(classes, selected);
         clusterAlerts(classes, args.length < 2 || Boolean.parseBoolean(args[1]));
+        clusterAlertCards(classes, args.length < 3 || Boolean.parseBoolean(args[2]));
         System.out.println("PASS runtime matrix " + args[0] + ": " + selected);
     }
 }
