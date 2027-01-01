@@ -88,8 +88,8 @@ public class ValidateClusterAlerts {
         require(Canvas.text.equals(java.util.List.of("Speed camera", "In 300 m")) , "Alert card text: " + Canvas.text);
         require(below("repeat request") == card, "Alert card was redrawn for an unchanged alert");
         MessageInfo info = message(idle, "no turn card");
-        require(info.title.equals("Speed camera") && "In 300 m".equals(info.text) && info.image == icon, "Alert content lost without a turn card");
-        require(message(loading, "route still loading").title.equals("Speed camera"), "Alert lost while the route loads");
+        require(info.title.equals("Speed camera - In 300 m") && info.text == null && info.image == icon, "Alert content lost without a turn card");
+        require(message(loading, "route still loading").title.equals("Speed camera - In 300 m"), "Alert lost while the route loads");
         require(ClusterAlerts.template(mainScreen, turn) == turn && ClusterAlerts.template(null, turn) == turn, "Another screen was changed");
         require(clusterContext.manager.shown.isEmpty(), "A car alert, which could carry buttons, was sent to the cluster");
 
@@ -131,7 +131,7 @@ public class ValidateClusterAlerts {
         // In place of the turn card.
         mode("replace");
         mainContext.manager.showAlert(alert(13, "Speed camera", "In 300 m", 8000, stub));
-        require(message(turn, "replace placement").title.equals("Speed camera") && shownOnCluster(turn).getBackgroundColor() == black,
+        require(message(turn, "replace placement").title.equals("Speed camera - In 300 m") && shownOnCluster(turn).getBackgroundColor() == black,
             "Turn card was not replaced");
         mainContext.manager.dismissAlert(13);
         untouched("replace placement dismissed");
@@ -142,7 +142,7 @@ public class ValidateClusterAlerts {
         untouched("native placement keeps the template");
         require(clusterContext.manager.shown.size() == 1, "Cluster alert was not sent once");
         Alert copy = clusterContext.manager.shown.get(0);
-        require(copy.getId() == 14 && copy.getTitle().toString().equals("Speed camera") && copy.getSubtitle().toString().equals("In 300 m") &&
+        require(copy.getId() == 14 && copy.getTitle().toString().equals("Speed camera - In 300 m") && copy.getSubtitle() == null &&
             copy.getIcon() == icon && copy.getDurationMillis() == 8000 && copy.actions == 0 && copy.getCallbackDelegate() == null,
             "Cluster alert carries buttons or lost content");
         mainContext.manager.showAlert(alert(14, "Speed camera", "In 200 m", 8000, stub));
@@ -173,7 +173,7 @@ public class ValidateClusterAlerts {
             require(shown instanceof NavigationTemplate && ((NavigationTemplate) shown).getNavigationInfo() instanceof MessageInfo,
                 "No alert without a route: " + placement);
             MessageInfo sentCard = (MessageInfo) ((NavigationTemplate) shown).getNavigationInfo();
-            require(sentCard.title.equals("Police ahead") && "In 500 m".equals(sentCard.text) && ((NavigationTemplate) shown).getActionStrip() == strip,
+            require(sentCard.title.equals("Police ahead - In 500 m") && sentCard.text == null && ((NavigationTemplate) shown).getActionStrip() == strip,
                 "Alert content lost without a route: " + placement);
             ClusterAlerts.closed(stub);
             require(ClusterAlerts.template(second, idle) == idle, "Alert stayed on the cluster without a route: " + placement);

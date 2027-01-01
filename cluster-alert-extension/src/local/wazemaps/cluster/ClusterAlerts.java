@@ -54,6 +54,9 @@ public final class ClusterAlerts {
         boolean sent;
         final Runnable expire = () -> { if (current == this) clear(); };
 
+        /** Everything in one line: clusters draw only the first line, which Waze often uses for the distance alone. */
+        String headline() { return subtitle.isEmpty() ? title : title + " - " + subtitle; }
+
         boolean sameContent(Shown other) {
             return id == other.id && title.equals(other.title) && subtitle.equals(other.subtitle);
         }
@@ -255,8 +258,7 @@ public final class ClusterAlerts {
         if (ClusterAlertSettings.NATIVE.equals(mode)) {
             if (alert.sent) return;
             long duration = alert.duration > 0 ? alert.duration : Integer.MAX_VALUE;
-            Alert.Builder builder = new Alert.Builder(alert.id, CarText.create(alert.title), duration);
-            if (!alert.subtitle.isEmpty()) builder.setSubtitle(CarText.create(alert.subtitle));
+            Alert.Builder builder = new Alert.Builder(alert.id, CarText.create(alert.headline()), duration);
             if (alert.icon != null) builder.setIcon(alert.icon);
             AppManager target = manager(screen);
             mirroring = true;
@@ -312,8 +314,7 @@ public final class ClusterAlerts {
     }
 
     private static MessageInfo message(Shown alert, CarIcon icon) {
-        MessageInfo.Builder message = new MessageInfo.Builder(alert.title);
-        if (!alert.subtitle.isEmpty()) message.setText(alert.subtitle);
+        MessageInfo.Builder message = new MessageInfo.Builder(alert.headline());
         if (icon == null) return message.build();
         try { return message.setImage(icon).build(); }
         catch (RuntimeException rejected) { return message(alert, null); }
