@@ -12,7 +12,7 @@ private const val ALERT_EXTENSION = "Llocal/wazemaps/alerts/AlertDistance;"
 @Suppress("unused")
 val policeAlertDistancePatch = bytecodePatch(
     name = "Android Auto police alert distance",
-    description = "Add a saved 50 to 10000 metre police/enforcement heads-up distance in Map display. Defaults to 1200 metres. Applies and verifies Waze's three native distance settings, with an original-distance restore option.",
+    description = "Add a saved 50 to 10000 metre police/enforcement heads-up distance in the Patches section of Settings. Defaults to 1200 metres. Applies and verifies Waze's three native distance settings, with an original-distance restore option.",
     default = true
 ) {
     compatibleWith(Compatibility(

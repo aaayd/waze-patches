@@ -738,6 +738,10 @@ internal fun BytecodePatchContext.bindExtension(extension: String, context: Bool
         for (method in listOf(title, subtitle, style)) if (!AccessFlags.PUBLIC.isSet(method.accessFlags))
             throw PatchException("Settings binding is no longer public")
         bindings.putAll(mapOf("N" to title.name, "P" to subtitle.name, "B" to style.name))
+        // The rows form a Patches section above the settings section with this id, the one that holds Planned drive.
+        var anchored = false
+        classDefForEach { type -> if (!anchored && type.methods.any { "notifications_and_reminders" in it.strings() }) anchored = true }
+        if (!anchored) throw PatchException("Waze structure changed: the settings section that holds Planned drive was not found")
     }
     if (config != null) bindings["e"] = configId(config)
     val classes = mutableListOf<String>()

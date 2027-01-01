@@ -61,7 +61,7 @@ private val selectableThemeAssets = rawResourcePatch {
 @Suppress("unused")
 val themeSelectorPatch = bytecodePatch(
     name = "Selectable map themes",
-    description = "Add a Themes selector below Dark mode with separate original, Google Maps and OLED choices for light and dark mode.",
+    description = "Add a Themes selector to the Patches section of Settings with separate original, Google Maps and OLED choices for light and dark mode.",
     default = true
 ) {
     compatibleWith(Compatibility(

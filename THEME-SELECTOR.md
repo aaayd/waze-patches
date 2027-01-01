@@ -1,6 +1,6 @@
 # Selectable map themes
 
-For Waze 5.24.5.0. Open **Settings → Map display → Themes**, immediately below **Dark mode**.
+For Waze 5.24.5.0. Open **Settings → Patches → Themes**. The Patches section sits just above the section that holds Planned drive.
 
 Choose a **Light theme** and **Dark theme** independently, then tap **Apply & restart**:
 
@@ -25,7 +25,7 @@ Traffic reports, blocked lanes and stopped vehicles are white on red (`#DC362E`)
 
 The separate **Android Auto setup** patch embeds **Waze AA Installer 1.0.0**. Themes and icons do not include the installer or startup offer. Morphe still installs one APK. Open patched Waze: its first-launch offer leads to Android's confirmation for the bundled companion. Allow Waze to install apps when Android requests it. After installation, the companion opens; start/authorise Shizuku, tap **Repair Android Auto visibility**, and confirm the Waze update. No desktop or separate APK download is needed. Shizuku must already be installed and started through wireless debugging.
 
-If the companion is already current, setup opens it without reinstalling it. The offer appears at most once per Waze installation and can be postponed; **Settings → Map display → Android Auto setup**, below Icon pack, remains available. When the companion and Waze's required install-source metadata are already present, no automatic offer is shown. Future Morphe patches can be sent directly to **Waze AA Installer** using Morphe's installer chooser. The companion only accepts Waze APKs.
+If the companion is already current, setup opens it without reinstalling it. The offer appears at most once per Waze installation and can be postponed; **Settings → Patches → Android Auto setup** remains available. When the companion and Waze's required install-source metadata are already present, no automatic offer is shown. Future Morphe patches can be sent directly to **Waze AA Installer** using Morphe's installer chooser. The companion only accepts Waze APKs.
 
 The companion installation is a visible first-launch flow, not a simultaneous or silent second installation inside Morphe. The patch adds REQUEST_INSTALL_PACKAGES, one package-visibility query, a private setup activity and a private URI-grant provider. The embedded APK is checked against a pinned SHA-256 before packaging, patching and serving; installed companion certificates are checked before opening or updating. It never uninstalls either app. The report-sizing-only patch does not add the companion.
 
@@ -37,7 +37,7 @@ All original APK assets remain byte-for-byte intact. Additional Lua palettes liv
 
 Changes are queued on Waze's native thread, read and staged before replacement, then saved in `morphe_map_themes` preferences. File replacements use atomic moves, with rollback if a replacement fails. Waze caches parsed colours for the life of its process. Apply & restart therefore uses WazeApplication's own restart pattern: schedule FreeMapAppActivity as a new task root and exit the current process. The next launch rebuilds its native colour tables. The existing Dark mode preference is not changed.
 
-The settings hook wraps only the view tagged `map_mode`, preserving the original Dark mode row and its click handler. Themes uses Waze's own settings-row component. Cancelling either dialog leaves saved preferences unchanged; the pair is committed only with Apply & restart.
+The settings hook wraps only the section view tagged `notifications_and_reminders`, the one that holds Planned drive, and places a Patches section above it; Waze's own section and its rows are left as they are. The section uses Waze's own heading and settings-row components, with a line icon drawn in the row's text colour. Cancelling either dialog leaves saved preferences unchanged; the pair is committed only with Apply & restart.
 
 Additional PNGs live in `assets/morphe/iconpacks/google_maps/`. At startup and when applying a choice, the icon extension stages and validates the whole pack before copying the native renderer's working textures. The Java skin-asset loader also checks the selected pack so report panels use the same artwork. Missing equivalents fall through to the original loader. Selecting Waze original restores every mapped working file from untouched APK assets. Native texture UV regions outside each circular face are preserved.
 

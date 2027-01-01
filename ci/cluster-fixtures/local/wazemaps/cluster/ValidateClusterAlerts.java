@@ -164,13 +164,35 @@ public class ValidateClusterAlerts {
         require(ClusterAlerts.template(cluster, turn) == turn && ClusterAlerts.template(second, idle) != idle, "Alert followed the old cluster session");
         mainContext.manager.dismissAlert(16);
 
+        // Without a route Waze sends the cluster an empty template. Every placement still shows the alert and clears it.
+        for (String placement : new String[] {"below", "replace"}) {
+            mode(placement);
+            mainContext.manager.showAlert(alert(18, "Police ahead", "In 500 m", 8000, stub));
+            Template shown = ClusterAlerts.template(second, idle);
+            require(shown instanceof NavigationTemplate && ((NavigationTemplate) shown).getNavigationInfo() instanceof MessageInfo,
+                "No alert without a route: " + placement);
+            MessageInfo sentCard = (MessageInfo) ((NavigationTemplate) shown).getNavigationInfo();
+            require(sentCard.title.equals("Police ahead") && "In 500 m".equals(sentCard.text) && ((NavigationTemplate) shown).getActionStrip() == strip,
+                "Alert content lost without a route: " + placement);
+            ClusterAlerts.closed(stub);
+            require(ClusterAlerts.template(second, idle) == idle, "Alert stayed on the cluster without a route: " + placement);
+        }
+        mode("native");
+        int sent = second.getCarContext().manager.shown.size();
+        mainContext.manager.showAlert(alert(19, "Police ahead", null, 8000, stub));
+        require(ClusterAlerts.template(second, idle) == idle && second.getCarContext().manager.shown.size() == sent + 1 &&
+            second.getCarContext().manager.shown.get(sent).actions == 0, "No Android Auto alert without a route");
+        mainContext.manager.dismissAlert(19);
+        require(second.getCarContext().manager.dismissed.equals(java.util.List.of(15, 19)), "Android Auto alert stayed without a route");
+
         // Off.
         mode("off");
         int refreshes = second.invalidations;
+        sent = second.getCarContext().manager.shown.size();
         mainContext.manager.showAlert(alert(17, "Speed camera", null, 8000, stub));
-        require(ClusterAlerts.template(second, turn) == turn && second.invalidations == refreshes && second.getCarContext().manager.shown.size() == 1,
+        require(ClusterAlerts.template(second, turn) == turn && second.invalidations == refreshes && second.getCarContext().manager.shown.size() == sent,
             "Alert shown while switched off");
         mainContext.manager.dismissAlert(17);
-        System.out.println("PASS cluster alerts: below/in place of the turn card, no buttons, text updates, Waze dismissal, main-screen close, timeout, Android Auto alert, new session, off");
+        System.out.println("PASS cluster alerts: below/in place of the turn card, no buttons, text updates, Waze dismissal, main-screen close, timeout, Android Auto alert, new session, no route, off");
     }
 }

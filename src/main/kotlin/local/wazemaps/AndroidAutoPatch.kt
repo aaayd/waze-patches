@@ -27,7 +27,7 @@ private val androidAutoAssets = rawResourcePatch {
 @Suppress("unused")
 val androidAutoPatch = bytecodePatch(
     name = "Android Auto setup",
-    description = "Bundle Waze AA Installer and add setup to Map display, with an offer after login. Requires Shizuku for the visibility repair.",
+    description = "Bundle Waze AA Installer and add setup to the Patches section of Settings, with an offer after login. Requires Shizuku for the visibility repair.",
     default = true
 ) {
     compatibleWith(Compatibility(

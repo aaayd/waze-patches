@@ -122,7 +122,7 @@ internal fun clusterAlertCardsLinks(classes: Collection<ClassDef>, extension: De
 @Suppress("unused")
 val clusterAlertCardsPatch = bytecodePatch(
     name = "Instrument cluster alerts",
-    description = "Show the speed camera, police, hazard and other alerts from the main Android Auto screen on the instrument cluster too, without buttons. The alert sits below the turn card, or in its place when no turn is shown, and closes when it is dismissed on the main screen. Adds a Cluster alerts choice in Map display.",
+    description = "Show the speed camera, police, hazard and other alerts from the main Android Auto screen on the instrument cluster too, without buttons. The alert sits below the turn card, or in its place when no turn is shown, and closes when it is dismissed on the main screen. Works with or without a route. Adds a Cluster alerts choice to the Patches section of Settings.",
     default = true
 ) {
     compatibleWith(Compatibility(

@@ -7,7 +7,7 @@ import android.os.*;
 import android.util.Log;
 import java.security.MessageDigest;
 
-/** One foreground offer per Waze installation; setup remains available in Map display. */
+/** One foreground offer per Waze installation; setup remains available in the Patches section of Settings. */
 public final class CompanionInstaller {
     static final String PACKAGE = "local.waze.aainstaller";
     static final String SIGNER = "700b8211da6667151b3e0ee7914a405f752b91bc0ceac40d54c41ccc07e8147a";
@@ -129,7 +129,7 @@ public final class CompanionInstaller {
         if (now - readySince < 2400) { schedule(activity, token); return; }
         try {
                 new AlertDialog.Builder(activity).setTitle("Set up Android Auto")
-                    .setMessage("This patch includes Waze AA Installer. Install or open it, then use Repair Android Auto visibility. Shizuku must be running. You can also do this later in Map display → Android Auto setup.")
+                    .setMessage("This patch includes Waze AA Installer. Install or open it, then use Repair Android Auto visibility. Shizuku must be running. You can also do this later in Settings → Patches → Android Auto setup.")
                     .setNegativeButton("Later", null)
                     .setPositiveButton("Set up", (dialog, which) -> open(activity)).show();
                 prefs.edit().putLong("offered_install", install).apply();

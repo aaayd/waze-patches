@@ -42,9 +42,16 @@ Or download the `.mpp` from the latest release and select it through
 
 Enable any combination. The ready-made APK includes all eleven.
 
+## Where the settings are
+
+Every patch setting is in one place: open **Waze > Settings** and scroll to the **Patches**
+section, just above the section that holds **Planned drive**. Only the patches you enabled
+are listed. The badge selector is the exception: it stays on the mood screen, next to the
+moods it decorates.
+
 ## Themes and icons
 
-Open **Waze > Settings > Map display**:
+Open **Waze > Settings > Patches**:
 
 - **Themes:** choose Original, Google Maps or OLED separately for light and dark mode.
 - **Icon pack:** Google Maps is the default when no pack has been selected. You can switch to Waze original. Existing choices are kept.
@@ -61,7 +68,7 @@ that choice. Unrecognisable hooks or a broken icon schema still stop the affecte
 ## Police alert distance
 
 Enable **Android Auto police alert distance**, then open
-**Waze > Settings > Map display > Police alert distance**.
+**Waze > Settings > Patches > Police alert distance**.
 
 Enter **50 to 10,000 metres** and tap **Apply**. The default is **1,200 metres**.
 The screen shows Waze's live values for normal roads, freeways and fallback.
@@ -95,12 +102,14 @@ on the instrument cluster for as long as it is open on the main screen.
   cluster cannot be touched.
 - While a turn card is showing, the alert appears below it. Otherwise it takes the turn
   card's place.
+- It works without a route too: with nothing to navigate to there is no turn card, so the
+  alert is sent in its place.
 - It disappears when Waze dismisses the alert, when you answer or close it on the main
   screen, and when it times out.
 
 Android Auto and the car decide which parts of the cluster screen are drawn; only the map
 is guaranteed. If the alert does not appear, open
-**Waze > Settings > Map display > Cluster alerts** and try another placement:
+**Waze > Settings > Patches > Cluster alerts** and try another placement:
 
 - **Below the turn card** (default): sent as the picture under the turn card.
 - **In place of the turn card:** replaces the turn card while the alert is open.
@@ -123,7 +132,7 @@ needs a device test; automated checks verify the setting and hooks.
 ## Waze missing from Android Auto?
 
 1. Include the **Android Auto setup** patch when patching Waze. Install and start [Shizuku](https://shizuku.rikka.app/guide/setup/) using wireless debugging. Phone-only setup requires Android 11 or later.
-2. Open Waze and sign in. Accept **Android Auto setup**, or open it from **Settings > Map display > Android Auto setup**.
+2. Open Waze and sign in. Accept **Android Auto setup**, or open it from **Settings > Patches > Android Auto setup**.
 3. Install the included **Waze AA Installer** when prompted. Allow Waze to install apps if Android asks.
 4. Open Waze AA Installer, grant it Shizuku access and tap **Repair Android Auto visibility**. Confirm the Waze update in Android's installer.
 5. Open **Android Auto > Customise launcher** and enable Waze, then reconnect to the car.

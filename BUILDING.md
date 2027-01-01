@@ -261,7 +261,7 @@ This is an independent custom-patch project. Waze, Google Maps and Morphe are
 third-party products; their names are used to describe compatibility.
 
 The release build verifies all 2048 patch-selection dependency combinations, tests
-settings row composition in all 326 subsets/orders using JVM view fixtures, and
+the Patches settings section in all 326 subsets/orders of its rows using JVM view fixtures, and
 patches the original package with themes alone, icons alone, Android Auto alone, alert distance alone, camera sound alone,
 YouTube Music alone, cluster icons alone, cluster alerts alone and all eleven options. APK checks confirm that unchecked features add no classes,
 assets, settings hooks or companion components. These checks do not replace a

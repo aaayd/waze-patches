@@ -9,4 +9,5 @@ public class ViewGroup extends View {
  public void addView(View v,int i,LayoutParams p){if(v.parent!=null)throw new AssertionError("Already attached"); children.add(i,v);v.parent=this;}
  public int getChildCount(){return children.size();} public View getChildAt(int i){return children.get(i);}
  public <T extends View> T findViewWithTag(Object wanted){T self=super.findViewWithTag(wanted);if(self!=null)return self;for(View v:children){T found=v.findViewWithTag(wanted);if(found!=null)return found;}return null;}
+ public <T extends View> T findViewById(int wanted){T self=super.findViewById(wanted);if(self!=null)return self;for(View v:children){T found=v.findViewById(wanted);if(found!=null)return found;}return null;}
 }
