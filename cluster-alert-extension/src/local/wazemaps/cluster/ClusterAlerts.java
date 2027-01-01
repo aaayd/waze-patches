@@ -17,6 +17,7 @@ import androidx.car.app.model.Alert;
 import androidx.car.app.model.CarIcon;
 import androidx.car.app.model.CarText;
 import androidx.car.app.model.Template;
+import androidx.car.app.navigation.NavigationManager;
 import androidx.car.app.navigation.model.MessageInfo;
 import androidx.car.app.navigation.model.NavigationTemplate;
 import androidx.car.app.navigation.model.RoutingInfo;
@@ -29,6 +30,9 @@ import java.lang.reflect.Field;
  *
  * The cluster cannot be touched, so the copy has no buttons. It is removed when Waze dismisses
  * the main alert, when the driver closes it on the main screen, and when it times out.
+ *
+ * Android Auto hands the cluster to a navigation app only while the app reports navigation. Without a
+ * route Waze reports none, so for as long as an alert is open this class reports it instead.
  */
 public final class ClusterAlerts {
     private static final String TAG = "MorpheClusterAlerts";
@@ -59,6 +63,14 @@ public final class ClusterAlerts {
     private static WeakReference<Screen> cluster = new WeakReference<>(null);
     private static Shown current;
     private static boolean mirroring;
+    private static WeakReference<NavigationManager> navigation = new WeakReference<>(null);
+    private static Context application;
+    /** Whether Waze itself has told the car that it is navigating. */
+    private static boolean routed;
+    /** The manager this class has reported navigation on, to get the cluster for an alert. */
+    private static NavigationManager claimed;
+    private static boolean claiming;
+    private static final Runnable RECLAIM = () -> onMain(ClusterAlerts::claim);
 
     private ClusterAlerts() { }
 
@@ -107,6 +119,57 @@ public final class ClusterAlerts {
         });
     }
 
+    /** Hooked at the start of NavigationManager.setNavigationManagerCallback. */
+    public static void navigation(NavigationManager manager) {
+        if (manager != null) onMain(() -> navigation = new WeakReference<>(manager));
+    }
+
+    /** Hooked at the start of NavigationManager.navigationStarted. */
+    public static void started(NavigationManager manager) { navigating(manager, true); }
+
+    /** Hooked at the start of NavigationManager.navigationEnded. */
+    public static void ended(NavigationManager manager) { navigating(manager, false); }
+
+    private static void navigating(NavigationManager manager, boolean started) {
+        if (manager == null) return;
+        onMain(() -> {
+            if (claiming) return;
+            navigation = new WeakReference<>(manager);
+            routed = started;
+            // Waze's own report replaces this class's: a started route keeps the cluster, an ended one gives it up.
+            claimed = null;
+            // An alert that is still open when the route ends needs the cluster again, once Waze's call is through.
+            MAIN.removeCallbacks(RECLAIM);
+            if (!started && current != null) MAIN.postDelayed(RECLAIM, 0);
+        });
+    }
+
+    /** Reports navigation to the car for an alert that is open while Waze has no route. */
+    private static void claim() {
+        NavigationManager manager = navigation.get();
+        if (current == null || routed || claimed != null || manager == null || application == null) return;
+        if (ClusterAlertSettings.OFF.equals(ClusterAlertSettings.mode(application)) || !ClusterAlertSettings.withoutRoute(application)) return;
+        claiming = true;
+        try {
+            manager.navigationStarted();
+            claimed = manager;
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Could not get the cluster without a route", error);
+        } finally {
+            claiming = false;
+        }
+    }
+
+    private static void release() {
+        NavigationManager manager = claimed;
+        claimed = null;
+        if (manager == null || routed) return;
+        claiming = true;
+        try { manager.navigationEnded(); }
+        catch (RuntimeException error) { Log.w(TAG, "Could not give the cluster back", error); }
+        finally { claiming = false; }
+    }
+
     /** Hooked at the start of AppManager.showAlert. */
     public static void shown(AppManager source, Alert alert) {
         if (source == null || alert == null) return;
@@ -137,6 +200,7 @@ public final class ClusterAlerts {
             }
             current = next;
             if (next.duration > 0 && next.duration < Integer.MAX_VALUE) MAIN.postDelayed(next.expire, next.duration + GRACE_MS);
+            claim();
             if (!unchanged) present();
         });
     }
@@ -164,6 +228,7 @@ public final class ClusterAlerts {
         MAIN.removeCallbacks(alert.expire);
         withdraw(alert);
         refresh();
+        release();
     }
 
     private static void withdraw(Shown alert) {
@@ -210,6 +275,12 @@ public final class ClusterAlerts {
     /** Hooked on the template every screen returns; only the attached cluster screen is changed. */
     public static Template template(Screen screen, Template template) {
         try {
+            // Every screen passes here, so the main screen supplies the settings before the first alert.
+            if (application == null && screen != null) {
+                // Called on the platform type: the car library's context only inherits this method.
+                Context context = screen.getCarContext();
+                application = context.getApplicationContext();
+            }
             Shown alert = current;
             if (alert == null || screen == null || screen != screen() || !(template instanceof NavigationTemplate)) return template;
             String mode = ClusterAlertSettings.mode(screen.getCarContext());

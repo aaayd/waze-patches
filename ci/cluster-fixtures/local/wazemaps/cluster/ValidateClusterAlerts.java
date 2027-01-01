@@ -6,6 +6,7 @@ import android.os.Handler;
 import androidx.car.app.CarContext;
 import androidx.car.app.Screen;
 import androidx.car.app.model.*;
+import androidx.car.app.navigation.NavigationManager;
 import androidx.car.app.navigation.model.*;
 import androidx.core.graphics.drawable.IconCompat;
 
@@ -185,6 +186,49 @@ public class ValidateClusterAlerts {
         mainContext.manager.dismissAlert(19);
         require(second.getCarContext().manager.dismissed.equals(java.util.List.of(15, 19)), "Android Auto alert stayed without a route");
 
+        // The car gives the cluster only to an app that reports navigation, so without a route an open alert reports it.
+        NavigationManager navigation = new NavigationManager();
+        navigation.setNavigationManagerCallback(new Object());
+        mode("below");
+        mainContext.manager.showAlert(alert(20, "Police ahead", null, 8000, stub));
+        require(navigation.navigating && navigation.starts == 1, "Cluster was not requested without a route");
+        mainContext.manager.showAlert(alert(21, "Hazard ahead", null, 8000, stub));
+        require(navigation.navigating && navigation.starts == 1 && navigation.ends == 0, "Cluster was given up between two alerts");
+        ClusterAlerts.closed(stub);
+        require(!navigation.navigating && navigation.ends == 1, "Cluster was kept after the alert closed");
+        // Waze's own route is left alone.
+        navigation.navigationStarted();
+        mainContext.manager.showAlert(alert(22, "Police ahead", null, 8000, stub));
+        ClusterAlerts.closed(stub);
+        require(navigation.navigating && navigation.starts == 2 && navigation.ends == 1, "Waze's route was ended with the alert");
+        // A route that ends under an open alert: the alert takes the cluster back once Waze's call is through.
+        mainContext.manager.showAlert(alert(23, "Police ahead", null, 8000, stub));
+        navigation.navigationEnded();
+        Handler.Delayed again = Handler.delayed.stream().filter(item -> item.delay == 0).findFirst().orElse(null);
+        require(!navigation.navigating && navigation.ends == 2 && again != null, "No new request after the route ended under an alert");
+        Handler.delayed.remove(again);
+        again.task.run();
+        require(navigation.navigating && navigation.starts == 3, "Cluster was not requested again after the route ended");
+        ClusterAlerts.closed(stub);
+        require(!navigation.navigating && navigation.ends == 3, "Cluster was kept after the route and the alert ended");
+        // A route that starts under an open alert keeps the cluster when the alert closes.
+        mainContext.manager.showAlert(alert(24, "Police ahead", null, 8000, stub));
+        navigation.navigationStarted();
+        ClusterAlerts.closed(stub);
+        require(navigation.navigating && navigation.starts == 4 && navigation.ends == 3, "A route started under an alert was ended");
+        navigation.navigationEnded();
+        require(navigation.ends == 4 && Handler.delayed.stream().noneMatch(item -> item.delay == 0), "Cluster requested with no alert open");
+        // Switched off, by its own choice or with the alerts.
+        application.getSharedPreferences("morphe_cluster_alerts", 0).edit().putBoolean("without_route", false).apply();
+        mainContext.manager.showAlert(alert(25, "Police ahead", null, 8000, stub));
+        require(!navigation.navigating && navigation.starts == 4 && ClusterAlerts.template(second, idle) != idle, "Cluster requested while that is switched off");
+        ClusterAlerts.closed(stub);
+        application.getSharedPreferences("morphe_cluster_alerts", 0).edit().putBoolean("without_route", true).apply();
+        mode("off");
+        mainContext.manager.showAlert(alert(26, "Police ahead", null, 8000, stub));
+        require(!navigation.navigating && navigation.starts == 4, "Cluster requested while alerts are off");
+        ClusterAlerts.closed(stub);
+
         // Off.
         mode("off");
         int refreshes = second.invalidations;
@@ -193,6 +237,6 @@ public class ValidateClusterAlerts {
         require(ClusterAlerts.template(second, turn) == turn && second.invalidations == refreshes && second.getCarContext().manager.shown.size() == sent,
             "Alert shown while switched off");
         mainContext.manager.dismissAlert(17);
-        System.out.println("PASS cluster alerts: below/in place of the turn card, no buttons, text updates, Waze dismissal, main-screen close, timeout, Android Auto alert, new session, no route, off");
+        System.out.println("PASS cluster alerts: below/in place of the turn card, no buttons, text updates, Waze dismissal, main-screen close, timeout, Android Auto alert, new session, no route, cluster request without a route, off");
     }
 }

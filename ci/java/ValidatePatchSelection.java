@@ -366,7 +366,7 @@ public class ValidatePatchSelection {
         Map<String, Integer> hooks = new HashMap<>();
         for (var method : methods(classes)) {
             var code = instructions(method);
-            for (int i = 0; i < code.size(); i++) for (String name : List.of("attach", "template", "shown", "dismissed", "closed")) {
+            for (int i = 0; i < code.size(); i++) for (String name : List.of("attach", "template", "shown", "dismissed", "closed", "navigation", "started", "ended")) {
                 if (!calls(code.get(i), type, name)) continue;
                 hooks.merge(name, 1, Integer::sum);
                 String owner = method.getDefiningClass();
@@ -386,6 +386,12 @@ public class ValidatePatchSelection {
                         require(call.getRegisterCount() == 2 && call.getRegisterC() == self && call.getRegisterD() == template &&
                             ((OneRegisterInstruction) code.get(i + 1)).getRegisterA() == template, "Cluster template hook changed the screen or template register");
                     }
+                    case "navigation", "started", "ended" -> {
+                        String call = name.equals("navigation") ? "setNavigationManagerCallback" : name.equals("started") ? "navigationStarted" : "navigationEnded";
+                        var range = (RegisterRangeInstruction) code.get(i);
+                        require(owner.equals("Landroidx/car/app/navigation/NavigationManager;") && method.getName().equals(call) && i == 0 &&
+                            range.getStartRegister() == self && range.getRegisterCount() == 1, "Cluster navigation hook is not at the entry of its car library call: " + method);
+                    }
                     default -> {
                         boolean alert = name.equals("shown") ? owner.equals(manager) && method.getName().equals("showAlert")
                             : name.equals("dismissed") ? owner.equals(manager) && method.getName().equals("dismissAlert")
@@ -398,7 +404,10 @@ public class ValidatePatchSelection {
                 }
             }
         }
-        require(hooks.equals(cards ? Map.of("attach", 1, "template", 1, "shown", 1, "dismissed", 1, "closed", 2) : Map.of()),
+        // The callback can be registered through more than one overload; every one of them is hooked.
+        Integer registered = hooks.remove("navigation");
+        require(cards ? registered != null && registered >= 1 : registered == null, "Cluster navigation registration hooks: " + registered);
+        require(hooks.equals(cards ? Map.of("attach", 1, "template", 1, "shown", 1, "dismissed", 1, "closed", 2, "started", 1, "ended", 1) : Map.of()),
             "Cluster alert hook selection mismatch: " + hooks);
     }
 

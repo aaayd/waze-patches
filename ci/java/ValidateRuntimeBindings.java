@@ -295,6 +295,9 @@ public class ValidateRuntimeBindings {
         rejected(() -> ClusterAlertCardsPatchKt.clusterAlertCardsMatch(replace(classes, wrapper, duplicate(wrapper), true).values()), "ambiguous template request");
         rejected(() -> ClusterAlertCardsPatchKt.clusterAlertCardsMatch(replace(classes, match.getShow(), null, false).values()), "missing alert call");
         rejected(() -> ClusterAlertCardsPatchKt.clusterAlertCardsMatch(replace(classes, match.getClosed().get(0), null, false).values()), "missing car callback");
+        require(!match.getNavigation().getRegistered().isEmpty(), "The navigation callback registration must be hooked");
+        rejected(() -> ClusterAlertCardsPatchKt.clusterAlertCardsMatch(replace(classes, match.getNavigation().getStarted(), null, false).values()), "missing navigation start");
+        rejected(() -> ClusterAlertCardsPatchKt.clusterAlertCardsMatch(replace(classes, match.getNavigation().getEnded(), null, false).values()), "missing navigation end");
         // A super call that no longer receives the new screen must not be hooked.
         int width = 0;
         for (var type : constructor.getParameterTypes()) width += Set.of("J", "D").contains(type.toString()) ? 2 : 1;

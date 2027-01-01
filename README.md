@@ -102,8 +102,12 @@ on the instrument cluster for as long as it is open on the main screen.
   cluster cannot be touched.
 - While a turn card is showing, the alert appears below it. Otherwise it takes the turn
   card's place.
-- It works without a route too: with nothing to navigate to there is no turn card, so the
-  alert is sent in its place.
+- It works without a route too. Android Auto normally gives the cluster to Waze only
+  while Waze reports that it is navigating, so with no route the patch reports navigation
+  for as long as an alert is open and stops when it closes. The alert is sent in the turn
+  card's place. Reporting navigation ends guidance in another navigation app, so if you
+  run one alongside Waze, untick **Also show when no route is set** in
+  **Waze > Settings > Patches > Cluster alerts**.
 - It disappears when Waze dismisses the alert, when you answer or close it on the main
   screen, and when it times out.
 

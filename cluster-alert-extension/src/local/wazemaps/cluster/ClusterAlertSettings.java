@@ -15,6 +15,8 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.util.Log;
 import android.view.View;
+import android.widget.CheckBox;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
 /** Patches row that chooses how alerts are mirrored to the instrument cluster. */
@@ -36,6 +38,11 @@ public final class ClusterAlertSettings {
         String saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("mode", BELOW);
         for (String mode : MODES) if (mode.equals(saved)) return mode;
         return BELOW;
+    }
+
+    /** Whether an alert may take the cluster while Waze has no route, by reporting navigation for as long as it is open. */
+    static boolean withoutRoute(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("without_route", true);
     }
 
     public static String summary(Context context) {
@@ -66,7 +73,16 @@ public final class ClusterAlertSettings {
         String mode = mode(context);
         int checked = 0;
         for (int i = 0; i < MODES.length; i++) if (MODES[i].equals(mode)) checked = i;
-        new AlertDialog.Builder(context).setTitle("Cluster alerts")
+        CheckBox idle = new CheckBox(context);
+        idle.setText("Also show when no route is set");
+        idle.setChecked(withoutRoute(context));
+        idle.setOnCheckedChangeListener((button, ticked) ->
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("without_route", ticked).apply());
+        int edge = Math.round(20 * context.getResources().getDisplayMetrics().density);
+        FrameLayout extra = new FrameLayout(context);
+        extra.setPadding(edge, edge / 4, edge, 0);
+        extra.addView(idle);
+        new AlertDialog.Builder(context).setTitle("Cluster alerts").setView(extra)
             .setSingleChoiceItems(LABELS, checked, (dialog, which) -> {
                 context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("mode", MODES[which]).apply();
                 try { row.getClass().getMethod("P", String.class).invoke(row, LABELS[which]); }

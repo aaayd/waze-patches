@@ -21,6 +21,7 @@ private const val CARDS_DEX = "extensions/cluster-alerts.dex"
 private const val SCREEN = "Landroidx/car/app/Screen;"
 private const val TEMPLATE = "Landroidx/car/app/model/Template;"
 private const val APP_MANAGER = "Landroidx/car/app/AppManager;"
+private const val NAVIGATION = "Landroidx/car/app/navigation/NavigationManager;"
 private const val ALERT = "Landroidx/car/app/model/Alert;"
 private const val CALLBACK_STUB = "Landroidx/car/app/model/AlertCallbackDelegateImpl\$AlertCallbackStub;"
 private const val CLUSTER_SCREEN = "ClusterMapScreen"
@@ -31,7 +32,11 @@ internal class ClusterAlertScreen(val constructor: Method, val superCall: Int, v
 /** The library method that asks a screen for its template, with the result's index and register. */
 internal class ClusterAlertTemplate(val method: Method, val result: Int, val receiver: Int, val register: Int)
 
-internal class ClusterAlertCards(val screen: ClusterAlertScreen, val template: ClusterAlertTemplate, val show: Method, val dismiss: Method, val closed: List<Method>)
+/** The calls that tell the car whether the app is navigating, and the ones that make the manager usable. */
+internal class ClusterAlertNavigation(val registered: List<Method>, val started: Method, val ended: Method)
+
+internal class ClusterAlertCards(val screen: ClusterAlertScreen, val template: ClusterAlertTemplate, val show: Method, val dismiss: Method, val closed: List<Method>,
+    val navigation: ClusterAlertNavigation)
 
 private fun moved(detail: String): Nothing = throw PatchException("Waze structure changed: cluster alerts $detail")
 
@@ -90,8 +95,13 @@ internal fun clusterAlertCardsMatch(classes: Collection<ClassDef>): ClusterAlert
     val closed = stub.methods.filter { it.implementation != null && !AccessFlags.STATIC.isSet(it.accessFlags) &&
         it.name in setOf("onAlertCancelled", "onAlertDismissed") && it.returnType == "V" }
     if (closed.map { it.name }.sorted() != listOf("onAlertCancelled", "onAlertDismissed")) moved("car callbacks ${closed.map { it.name }}")
+    val navigation = classes.type(NAVIGATION)
+    val registered = navigation.methods.filter { it.name == "setNavigationManagerCallback" && it.returnType == "V" && it.implementation != null &&
+        !AccessFlags.STATIC.isSet(it.accessFlags) }
+    if (registered.isEmpty()) moved("navigation callback registration is missing")
     return ClusterAlertCards(ClusterAlertScreen(constructor, superCall, receiver), ClusterAlertTemplate(wrapper, asked + 1, target, register),
-        manager.method("showAlert", "V", ALERT), manager.method("dismissAlert", "V", "I"), closed)
+        manager.method("showAlert", "V", ALERT), manager.method("dismissAlert", "V", "I"), closed,
+        ClusterAlertNavigation(registered, navigation.method("navigationStarted", "V"), navigation.method("navigationEnded", "V")))
 }
 
 /** Every car library member the extension links against must exist in this APK, under the same name. */
@@ -122,7 +132,7 @@ internal fun clusterAlertCardsLinks(classes: Collection<ClassDef>, extension: De
 @Suppress("unused")
 val clusterAlertCardsPatch = bytecodePatch(
     name = "Instrument cluster alerts",
-    description = "Show the speed camera, police, hazard and other alerts from the main Android Auto screen on the instrument cluster too, without buttons. The alert sits below the turn card, or in its place when no turn is shown, and closes when it is dismissed on the main screen. Works with or without a route. Adds a Cluster alerts choice to the Patches section of Settings.",
+    description = "Show the speed camera, police, hazard and other alerts from the main Android Auto screen on the instrument cluster too, without buttons. The alert sits below the turn card, or in its place when no turn is shown, and closes when it is dismissed on the main screen. Without a route, Waze reports navigation to the car for as long as an alert is open, because Android Auto only then gives it the cluster; this can be switched off. Adds a Cluster alerts choice to the Patches section of Settings.",
     default = true
 ) {
     compatibleWith(Compatibility(
@@ -164,5 +174,9 @@ val clusterAlertCardsPatch = bytecodePatch(
         mutable(match.show).addInstructions(0, "invoke-static/range {p0 .. p1}, $CARDS_EXTENSION->shown($APP_MANAGER$ALERT)V")
         mutable(match.dismiss).addInstructions(0, "invoke-static/range {p0 .. p1}, $CARDS_EXTENSION->dismissed(${APP_MANAGER}I)V")
         match.closed.forEach { mutable(it).addInstructions(0, "invoke-static/range {p0 .. p0}, $CARDS_EXTENSION->closed(Ljava/lang/Object;)V") }
+        val navigation = match.navigation
+        navigation.registered.forEach { mutable(it).addInstructions(0, "invoke-static/range {p0 .. p0}, $CARDS_EXTENSION->navigation($NAVIGATION)V") }
+        mutable(navigation.started).addInstructions(0, "invoke-static/range {p0 .. p0}, $CARDS_EXTENSION->started($NAVIGATION)V")
+        mutable(navigation.ended).addInstructions(0, "invoke-static/range {p0 .. p0}, $CARDS_EXTENSION->ended($NAVIGATION)V")
     }
 }
